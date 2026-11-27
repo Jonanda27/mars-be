@@ -183,7 +183,7 @@ exports.sendChatOtpEmail = async (to, name, otpCode) => {
         badgeBg: '#e0f2fe',
         badgeColor: '#0369a1',
         recipientName: name || 'Bapak/Ibu',
-        introParagraph: 'Anda sedang memulai sesi konsultasi dan tanya jawab langsung dengan <strong>M Naufal (Asisten Cerdas MARS)</strong> pada layanan helpdesk resmi Bandara Mozes Kilangin Timika. Silakan gunakan kode OTP di bawah ini untuk memverifikasi sesi percakapan Anda:',
+        introParagraph: 'Anda sedang memulai sesi konsultasi dan tanya jawab langsung dengan <strong>MARSHA (Asisten Cerdas MARS)</strong> pada layanan helpdesk resmi Bandara Mozes Kilangin Timika. Silakan gunakan kode OTP di bawah ini untuk memverifikasi sesi percakapan Anda:',
         otpCode: otpCode,
         validityMinutes: 5,
         benefitParagraph: 'Setelah verifikasi selesai, Anda dapat langsung menanyakan informasi terkait tarif retribusi bandara, e-SKRD, fasilitas terminal/apron, serta panduan pembayaran resmi Kas Daerah Bank Papua.',

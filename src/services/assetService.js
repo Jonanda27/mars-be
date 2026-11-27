@@ -5,10 +5,158 @@ exports.fetchAssets = async (airportId) => {
   if (airportId) {
     whereClause = { airport_id: parseInt(airportId) };
   }
-  return await prisma.assets.findMany({
-    where: whereClause,
-    include: { master_tariffs: true, airports: true, zones: true },
-    orderBy: { id: 'asc' }
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+
+  const [assets, activeLogs, allAircrafts, activeRentals] = await Promise.all([
+    prisma.assets.findMany({
+      where: whereClause,
+      include: {
+        master_tariffs: true,
+        airports: true,
+        zones: true,
+        contracts: {
+          where: { status: { in: ['Aktif', 'Active', 'Approved', 'Signed'] } },
+          include: { tenants: { select: { id: true, nama_perusahaan: true } } },
+          orderBy: { created_at: 'desc' }
+        },
+        aircrafts: {
+          include: {
+            aircraft_types: { select: { id: true, jenis_pesawat: true, luas_efektif_m2: true } },
+            tenants: { select: { id: true, nama_perusahaan: true } }
+          }
+        }
+      },
+      orderBy: { id: 'asc' }
+    }),
+    prisma.operational_logs.findMany({
+      where: { exit_time: null },
+      include: { tenants: { select: { id: true, nama_perusahaan: true } } },
+      orderBy: { entry_time: 'desc' }
+    }),
+    prisma.aircrafts.findMany({
+      include: {
+        aircraft_types: { select: { id: true, jenis_pesawat: true, luas_efektif_m2: true } },
+        tenants: { select: { id: true, nama_perusahaan: true } }
+      }
+    }),
+    prisma.rental_applications.findMany({
+      where: {
+        asset_id: { not: null },
+        status: { in: ['Aktif', 'Active', 'Approved', 'Disetujui', 'Signed'] },
+        OR: [{ end_date: null }, { end_date: { gte: today } }]
+      },
+      include: {
+        tenants: { select: { id: true, nama_perusahaan: true } }
+      }
+    })
+  ]);
+
+  const aircraftByReg = new Map();
+  const aircraftById = new Map();
+  for (const ac of allAircrafts) {
+    aircraftById.set(ac.id, ac);
+    if (ac.registration_number) {
+      aircraftByReg.set(ac.registration_number.trim().toUpperCase(), ac);
+    }
+  }
+
+  return assets.map((asset) => {
+    const jenisLower = (asset.jenis_aset || '').toLowerCase();
+    const isAviationAsset = jenisLower.includes('hanggar') || jenisLower.includes('apron');
+    if (!isAviationAsset) {
+      return { ...asset, active_aircrafts: [] };
+    }
+
+    const activeAircrafts = [];
+    const seenRegs = new Set();
+
+    // 1. Pesawat yang sedang terparkir aktif (Checked-In / belum Check-Out)
+    for (const log of activeLogs) {
+      const locLower = (log.parking_location || '').toLowerCase();
+      const matchesAsset = log.asset_id === asset.id || (!log.asset_id && locLower.includes(jenisLower));
+      if (!matchesAsset) continue;
+
+      const regKey = (log.registration_number || '').trim().toUpperCase();
+      if (regKey) seenRegs.add(regKey);
+      const matchedAc = aircraftByReg.get(regKey);
+
+      activeAircrafts.push({
+        registration_number: log.registration_number,
+        jenis_pesawat: matchedAc?.aircraft_types?.jenis_pesawat || 'Pesawat',
+        luas_efektif_m2: Number(matchedAc?.aircraft_types?.luas_efektif_m2 || 0),
+        tenant_name: log.tenants?.nama_perusahaan || matchedAc?.tenants?.nama_perusahaan || '-',
+        entry_time: log.entry_time,
+        parking_location: log.parking_location,
+        status: 'Terparkir (Checked-In)'
+      });
+    }
+
+    // 2. Pesawat dari permohonan sewa aktif (rental_applications) pada aset ini
+    for (const app of activeRentals) {
+      if (app.asset_id !== asset.id) continue;
+      let spec = app.specific_needs || {};
+      if (typeof spec === 'string') {
+        try { spec = JSON.parse(spec); } catch (e) { spec = {}; }
+      }
+      const ids = [];
+      if (Array.isArray(spec.aircraft_ids)) {
+        spec.aircraft_ids.forEach((idVal) => ids.push(Number.parseInt(idVal, 10)));
+      }
+      if (Array.isArray(spec.aircraft_details)) {
+        spec.aircraft_details.forEach((d) => {
+          if (d.aircraft_id || d.id) ids.push(Number.parseInt(d.aircraft_id || d.id, 10));
+        });
+      }
+      for (const acId of ids) {
+        const ac = aircraftById.get(acId);
+        if (!ac) continue;
+        const regKey = (ac.registration_number || '').trim().toUpperCase();
+        if (regKey && seenRegs.has(regKey)) continue;
+        if (regKey) seenRegs.add(regKey);
+
+        activeAircrafts.push({
+          registration_number: ac.registration_number,
+          jenis_pesawat: ac.aircraft_types?.jenis_pesawat || 'Pesawat',
+          luas_efektif_m2: Number(ac.aircraft_types?.luas_efektif_m2 || 0),
+          tenant_name: app.tenants?.nama_perusahaan || ac.tenants?.nama_perusahaan || ac.operator || '-',
+          entry_time: app.start_date,
+          parking_location: asset.nama_aset,
+          status: 'Sewa Aktif (Booking)'
+        });
+      }
+    }
+
+    // 3. Pesawat terdaftar/dialokasikan langsung pada aset ini
+    for (const ac of asset.aircrafts || []) {
+      const regKey = (ac.registration_number || '').trim().toUpperCase();
+      if (regKey && seenRegs.has(regKey)) continue;
+      if (regKey) seenRegs.add(regKey);
+
+      activeAircrafts.push({
+        registration_number: ac.registration_number,
+        jenis_pesawat: ac.aircraft_types?.jenis_pesawat || 'Pesawat',
+        luas_efektif_m2: Number(ac.aircraft_types?.luas_efektif_m2 || 0),
+        tenant_name: ac.tenants?.nama_perusahaan || ac.operator || '-',
+        entry_time: null,
+        parking_location: asset.nama_aset,
+        status: 'Terdaftar di Aset'
+      });
+    }
+
+    const totalArea = Number(asset.luas || 0);
+    const usedArea = activeAircrafts.reduce((sum, item) => sum + Number(item.luas_efektif_m2 || 0), 0);
+    const remainingArea = Math.max(0, totalArea - usedArea);
+
+    return {
+      ...asset,
+      active_aircrafts: activeAircrafts,
+      capacity_summary: {
+        totalArea,
+        usedArea,
+        remainingArea
+      }
+    };
   });
 };
 
