@@ -7,7 +7,7 @@ const { authMiddleware, authorizeRoles } = require('../middlewares/authMiddlewar
 router.get('/', authMiddleware, authorizeRoles('admin', 'admin_mini_airport', 'superadmin', 'dinas'), warningController.getAllWarnings);
 
 // Get warnings for the logged in tenant
-router.get('/tenant', authMiddleware, warningController.getTenantWarnings);
+router.get('/tenant', authMiddleware, authorizeRoles('tenant'), warningController.getTenantWarnings);
 
 // Send warning letter email manually by Dinas / Admin
 router.post('/:id/send-email', authMiddleware, authorizeRoles('admin', 'admin_mini_airport', 'superadmin', 'dinas'), warningController.sendWarningEmail);

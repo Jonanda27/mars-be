@@ -10,8 +10,26 @@ exports.getTenants = async (req, res, next) => {
   }
 };
 
+const checkTenantAccess = (targetTenantId, user, res, allowStaffRoles) => {
+  const userRole = (user?.role || '').toLowerCase().trim();
+  if (userRole === 'tenant') {
+    if (Number(targetTenantId) !== Number(user?.tenant_id)) {
+      res.status(403).json({ success: false, message: 'Akses ditolak: Anda tidak berhak mengakses data mitra lain.' });
+      return false;
+    }
+    return true;
+  }
+  const staffAllowed = allowStaffRoles.some(r => userRole === r || (r === 'admin' && ['admin_hanggar', 'admin_apron', 'admin_ruangan'].includes(userRole)));
+  if (!staffAllowed) {
+    res.status(403).json({ success: false, message: `Role Anda (${user?.role}) tidak memiliki izin untuk mengakses resource ini` });
+    return false;
+  }
+  return true;
+};
+
 exports.getTenant = async (req, res, next) => {
   try {
+    if (!checkTenantAccess(req.params.id, req.user, res, ['admin', 'admin_mini_airport', 'superadmin', 'dinas', 'kepala dinas', 'petugas', 'petugas_mini_airport'])) return;
     const tenant = await tenantService.fetchTenantById(req.params.id);
     res.status(200).json({ success: true, data: tenant });
   } catch (error) {
@@ -77,6 +95,7 @@ exports.verifyTenant = async (req, res, next) => {
 exports.updateProfile = async (req, res, next) => {
   try {
     const { id } = req.params;
+    if (!checkTenantAccess(id, req.user, res, ['admin', 'admin_mini_airport', 'superadmin', 'dinas'])) return;
     const { nib, npwp, alamat, pic, nomor_telepon, email } = req.body;
     
     const updatedTenant = await tenantService.updateProfile(id, { nib, npwp, alamat, pic, nomor_telepon, email });
@@ -94,6 +113,7 @@ exports.updateProfile = async (req, res, next) => {
 exports.uploadLegalitas = async (req, res, next) => {
   try {
     const { id } = req.params;
+    if (!checkTenantAccess(id, req.user, res, ['admin', 'admin_mini_airport', 'superadmin', 'dinas'])) return;
     const { documentType } = req.body; // e.g., 'nib', 'npwp', 'akta', 'aoc'
     
     if (!documentType || !req.file) {

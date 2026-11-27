@@ -24,7 +24,7 @@ router.put('/:id/status', authMiddleware, authorizeRoles('admin', 'admin_mini_ai
 router.patch('/:id/verify-letter', authMiddleware, authorizeRoles('kepala dinas', 'admin', 'admin_mini_airport', 'superadmin', 'dinas'), rentalController.verifyLetter);
 router.patch('/:id/complete-details', authMiddleware, authorizeRoles('tenant'), rentalController.completeDetails);
 router.patch('/:id/approve-kadis', authMiddleware, authorizeRoles('kepala dinas', 'admin', 'superadmin'), rentalController.approveByKadis);
-router.post('/:id/upload-signature', authMiddleware, upload.single('signature_file'), rentalController.uploadSignature);
+router.post('/:id/upload-signature', authMiddleware, authorizeRoles('tenant', 'admin', 'admin_mini_airport', 'superadmin', 'dinas'), upload.single('signature_file'), rentalController.uploadSignature);
 router.post('/:id/upload-payung-signature', authMiddleware, authorizeRoles('tenant'), upload.single('signature_file'), rentalController.uploadPayungSignature);
 router.post('/:id/upload-letter', authMiddleware, authorizeRoles('tenant'), upload.single('official_letter'), rentalController.uploadOfficialLetter);
 

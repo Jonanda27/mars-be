@@ -26,16 +26,52 @@ exports.getContractById = async (id) => {
     }
   });
   if (!contract) throw new Error('Contract not found');
+  if (['Terminated', 'Dibatalkan', 'Selesai', 'Rejected', 'Ditolak'].includes(contract.status)) {
+    const err = new Error(`Kontrak berstatus ${contract.status} tidak dapat disahkan oleh Kepala Dinas`);
+    err.statusCode = 400;
+    throw err;
+  }
   return contract;
 };
 
+const ALLOWED_CONTRACT_STATUSES = new Set([
+  'Draft', 'Menunggu TTD Tenant', 'Menunggu Pengesahan Kadis', 'Menunggu Validasi Admin',
+  'Aktif', 'Active', 'Revisi', 'Ditolak', 'Rejected', 'Terminated', 'Selesai', 'Expired'
+]);
+
 exports.updateContract = async (id, payload) => {
+  let depositJaminan = undefined;
+  if (payload.deposit_jaminan !== undefined) {
+    depositJaminan = Number.parseFloat(payload.deposit_jaminan);
+    if (!Number.isFinite(depositJaminan) || depositJaminan < 0) {
+      const err = new Error('Deposit jaminan tidak boleh negatif atau tidak valid');
+      err.statusCode = 400;
+      throw err;
+    }
+  }
+
+  let totalAmount = undefined;
+  if (payload.total_amount !== undefined) {
+    totalAmount = Number.parseFloat(payload.total_amount);
+    if (!Number.isFinite(totalAmount) || totalAmount < 0) {
+      const err = new Error('Total nilai kontrak tidak boleh negatif atau tidak valid');
+      err.statusCode = 400;
+      throw err;
+    }
+  }
+
+  if (payload.status !== undefined && !ALLOWED_CONTRACT_STATUSES.has(payload.status)) {
+    const err = new Error(`Status kontrak "${payload.status}" tidak valid`);
+    err.statusCode = 400;
+    throw err;
+  }
+
   return await prisma.contracts.update({
     where: { id: Number.parseInt(id, 10) },
     data: {
       contract_number: payload.contract_number,
-      deposit_jaminan: payload.deposit_jaminan !== undefined ? Number.parseFloat(payload.deposit_jaminan) : undefined,
-      total_amount: payload.total_amount !== undefined ? Number.parseFloat(payload.total_amount) : undefined,
+      deposit_jaminan: depositJaminan,
+      total_amount: totalAmount,
       status: payload.status,
       fasilitas: payload.fasilitas !== undefined ? payload.fasilitas : undefined,
       denda: payload.denda !== undefined ? payload.denda : undefined,
@@ -143,6 +179,11 @@ exports.terminateContract = async (id) => {
   });
 
   if (!contract) throw new Error('Contract not found');
+  if (['Terminated', 'Dibatalkan', 'Selesai', 'Rejected', 'Ditolak'].includes(contract.status)) {
+    const err = new Error(`Kontrak berstatus ${contract.status} tidak dapat disahkan oleh Kepala Dinas`);
+    err.statusCode = 400;
+    throw err;
+  }
 
   // Update contract status to Terminated
   const updatedContract = await prisma.contracts.update({
@@ -199,6 +240,11 @@ exports.terminateContract = async (id) => {
 exports.uploadSignature = async (id, tenantId, fileUrl) => {
   const contract = await prisma.contracts.findUnique({ where: { id: Number.parseInt(id, 10) } });
   if (!contract) throw new Error('Contract not found');
+  if (['Terminated', 'Dibatalkan', 'Selesai', 'Rejected', 'Ditolak'].includes(contract.status)) {
+    const err = new Error(`Kontrak berstatus ${contract.status} tidak dapat disahkan oleh Kepala Dinas`);
+    err.statusCode = 400;
+    throw err;
+  }
   if (contract.tenant_id !== Number.parseInt(tenantId, 10)) throw new Error('Unauthorized');
   
   if (contract.status !== 'Menunggu TTD Tenant' && contract.status !== 'Draft' && contract.status !== 'Review') {
@@ -225,6 +271,11 @@ exports.approveContractByKadis = async (id, kadisName = 'Kepala Dinas') => {
     include: { rental_applications: true, assets: true, tenants: true }
   });
   if (!contract) throw new Error('Contract not found');
+  if (['Terminated', 'Dibatalkan', 'Selesai', 'Rejected', 'Ditolak'].includes(contract.status)) {
+    const err = new Error(`Kontrak berstatus ${contract.status} tidak dapat disahkan oleh Kepala Dinas`);
+    err.statusCode = 400;
+    throw err;
+  }
 
   const updatedContract = await prisma.$transaction(async (tx) => {
     // 1. Update contract status to Aktif and record Kadis signature timestamp / name
@@ -297,6 +348,11 @@ exports.rejectContractByKadis = async (id, reason = 'Dokumen PKS belum lengkap a
     include: { rental_applications: true, tenants: true }
   });
   if (!contract) throw new Error('Contract not found');
+  if (['Terminated', 'Dibatalkan', 'Selesai', 'Rejected', 'Ditolak'].includes(contract.status)) {
+    const err = new Error(`Kontrak berstatus ${contract.status} tidak dapat disahkan oleh Kepala Dinas`);
+    err.statusCode = 400;
+    throw err;
+  }
 
   const updatedContract = await prisma.$transaction(async (tx) => {
     const updated = await tx.contracts.update({

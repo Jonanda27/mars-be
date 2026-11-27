@@ -52,6 +52,23 @@ const createTax = async (data) => {
     throw new Error('Kode Tax already exists');
   }
 
+  const parsedTarif = Number.parseFloat(tarif);
+  if (!Number.isFinite(parsedTarif) || parsedTarif < 0) {
+    const err = new Error('Nilai tarif pajak/retribusi tidak valid atau negatif');
+    err.statusCode = 400;
+    throw err;
+  }
+
+  let parsedPersentase = null;
+  if (persentase !== undefined && persentase !== null && persentase !== '') {
+    parsedPersentase = Number.parseFloat(persentase);
+    if (!Number.isFinite(parsedPersentase) || parsedPersentase < 0) {
+      const err = new Error('Nilai persentase tidak valid atau negatif');
+      err.statusCode = 400;
+      throw err;
+    }
+  }
+
   return await prisma.master_taxes.create({
     data: {
       kode_tax,
@@ -59,9 +76,9 @@ const createTax = async (data) => {
       kategori,
       aircraft_type_id: aircraft_type_id ? Number.parseInt(aircraft_type_id, 10) : null,
       satuan,
-      tarif: Number.parseFloat(tarif),
+      tarif: parsedTarif,
       tipe_tarif: tipe_tarif || 'Fixed',
-      persentase: persentase ? Number.parseFloat(persentase) : null,
+      persentase: parsedPersentase,
       dasar_hukum,
       deskripsi,
       status: status || 'Active'
@@ -84,6 +101,30 @@ const updateTax = async (id, data) => {
     status
   } = data;
 
+  let parsedTarif = undefined;
+  if (tarif !== undefined && tarif !== null && tarif !== '') {
+    parsedTarif = Number.parseFloat(tarif);
+    if (!Number.isFinite(parsedTarif) || parsedTarif < 0) {
+      const err = new Error('Nilai tarif pajak/retribusi tidak valid atau negatif');
+      err.statusCode = 400;
+      throw err;
+    }
+  }
+
+  let parsedPersentase = undefined;
+  if (persentase !== undefined) {
+    if (persentase === null || persentase === '') {
+      parsedPersentase = null;
+    } else {
+      parsedPersentase = Number.parseFloat(persentase);
+      if (!Number.isFinite(parsedPersentase) || parsedPersentase < 0) {
+        const err = new Error('Nilai persentase tidak valid atau negatif');
+        err.statusCode = 400;
+        throw err;
+      }
+    }
+  }
+
   return await prisma.master_taxes.update({
     where: { id: Number.parseInt(id, 10) },
     data: {
@@ -92,9 +133,9 @@ const updateTax = async (id, data) => {
       kategori,
       aircraft_type_id: aircraft_type_id ? Number.parseInt(aircraft_type_id, 10) : null,
       satuan,
-      tarif: tarif !== undefined ? Number.parseFloat(tarif) : undefined,
+      tarif: parsedTarif,
       tipe_tarif,
-      persentase: persentase !== undefined ? (persentase ? Number.parseFloat(persentase) : null) : undefined,
+      persentase: parsedPersentase,
       dasar_hukum,
       deskripsi,
       status,

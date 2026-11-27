@@ -10,9 +10,9 @@ router.put('/tenant/:id', authMiddleware, authorizeRoles('Tenant'), aircraftCont
 router.delete('/tenant/:id', authMiddleware, authorizeRoles('Tenant'), aircraftController.deleteTenantAircraft);
 
 // General/Admin Routes
-router.get('/', aircraftController.getAircrafts);
-router.get('/types/master', aircraftController.getAircraftTypes);
-router.get('/:id', aircraftController.getAircraft);
-router.post('/', aircraftController.createAircraft);
+router.get('/', authMiddleware, authorizeRoles('admin', 'admin_mini_airport', 'superadmin', 'dinas', 'kepala dinas', 'petugas', 'petugas_mini_airport'), aircraftController.getAircrafts);
+router.get('/types/master', authMiddleware, aircraftController.getAircraftTypes);
+router.get('/:id', authMiddleware, aircraftController.getAircraft);
+router.post('/', authMiddleware, authorizeRoles('admin', 'superadmin'), aircraftController.createAircraft);
 
 module.exports = router;

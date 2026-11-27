@@ -3,6 +3,28 @@ const { notifyRole, createNotification, getTenantUserId } = require('./notificat
 const prisma = require('../config/db');
 const { filterApplicationsByScope, getAdminScope, classifyApplication } = require('../utils/adminScope');
 
+const checkRentalAccess = async (id, user, res) => {
+  const existingApp = await rentalService.getApplicationById(id);
+  if (!existingApp) {
+    res.status(404).json({ success: false, message: 'Permohonan tidak ditemukan' });
+    return null;
+  }
+  const userRole = (user?.role || '').toLowerCase();
+  if (userRole === 'tenant') {
+    if (Number(existingApp.tenant_id) !== Number(user?.tenant_id)) {
+      res.status(403).json({ success: false, message: 'Akses ditolak: Permohonan ini bukan milik akun Anda.' });
+      return null;
+    }
+    return existingApp;
+  }
+  const allowed = filterApplicationsByScope([existingApp], user).length > 0;
+  if (!allowed) {
+    res.status(403).json({ success: false, message: 'Anda tidak memiliki hak akses untuk permohonan di luar wilayah/kategori Anda.' });
+    return null;
+  }
+  return existingApp;
+};
+
 exports.createRentalApplication = async (req, res, next) => {
   try {
     const tenantId = req.user.tenant_id; // From auth middleware
@@ -125,6 +147,9 @@ exports.verifyLetter = async (req, res, next) => {
 exports.completeDetails = async (req, res, next) => {
   try {
     const { id } = req.params;
+    const allowedApp = await checkRentalAccess(id, req.user, res);
+    if (!allowedApp) return;
+
     const app = await rentalService.completeDetails(id, req.body);
 
     // Notify Admin that tenant has completed details
@@ -145,6 +170,9 @@ exports.completeDetails = async (req, res, next) => {
 exports.approveByKadis = async (req, res, next) => {
   try {
     const { id } = req.params;
+    const allowedApp = await checkRentalAccess(id, req.user, res);
+    if (!allowedApp) return;
+
     // req.user has role checking in middleware already
     const app = await rentalService.approveAndDraftContract(id, req.user);
 
@@ -226,7 +254,17 @@ exports.getApplicationById = async (req, res, next) => {
     }
 
     const userRole = (req.user?.role || '').toLowerCase();
-    const isGlobal = ['superadmin', 'kepala dinas', 'dinas', 'tenant'].includes(userRole);
+    if (userRole === 'tenant') {
+      if (Number(app.tenant_id) !== Number(req.user?.tenant_id)) {
+        return res.status(403).json({
+          success: false,
+          message: 'Akses ditolak: Permohonan ini bukan milik akun Anda.'
+        });
+      }
+      return res.status(200).json({ success: true, data: app });
+    }
+
+    const isGlobal = ['superadmin', 'kepala dinas', 'dinas'].includes(userRole);
     if (!isGlobal) {
       let spec = app.specific_needs;
       if (typeof spec === 'string') {
@@ -306,6 +344,17 @@ exports.updateApplicationStatus = async (req, res, next) => {
             message: 'Anda tidak memiliki hak akses untuk memvalidasi permohonan di luar bandara Anda.'
           });
         }
+
+        const scope = getAdminScope(req.user);
+        if (scope === 'HANGGAR' || scope === 'APRON' || scope === 'RUANGAN') {
+          const appScope = classifyApplication(existingApp);
+          if (appScope !== scope) {
+            return res.status(403).json({
+              success: false,
+              message: `Anda tidak memiliki hak akses untuk memvalidasi permohonan layanan ${appScope}.`
+            });
+          }
+        }
       }
     }
 
@@ -369,6 +418,9 @@ exports.getApprovedApplications = async (req, res, next) => {
 exports.uploadSignature = async (req, res, next) => {
   try {
     const { id } = req.params;
+    const allowedApp = await checkRentalAccess(id, req.user, res);
+    if (!allowedApp) return;
+
     if (!req.file) {
       return res.status(400).json({ success: false, message: 'No file uploaded' });
     }
@@ -406,6 +458,9 @@ exports.uploadSignature = async (req, res, next) => {
 exports.uploadPayungSignature = async (req, res, next) => {
   try {
     const { id } = req.params;
+    const allowedApp = await checkRentalAccess(id, req.user, res);
+    if (!allowedApp) return;
+
     if (!req.file) {
       return res.status(400).json({ success: false, message: 'File tanda tangan kontrak payung wajib diunggah' });
     }
@@ -449,6 +504,9 @@ exports.uploadPayungSignature = async (req, res, next) => {
 exports.uploadOfficialLetter = async (req, res, next) => {
   try {
     const { id } = req.params;
+    const allowedApp = await checkRentalAccess(id, req.user, res);
+    if (!allowedApp) return;
+
     if (!req.file) {
       return res.status(400).json({ success: false, message: 'File surat permohonan wajib diunggah' });
     }
@@ -526,6 +584,9 @@ exports.getAssetAvailabilityForExtension = async (req, res, next) => {
 exports.reviewExtension = async (req, res, next) => {
   try {
     const { id } = req.params;
+    const allowedApp = await checkRentalAccess(id, req.user, res);
+    if (!allowedApp) return;
+
     const updatedApp = await rentalService.reviewExtension(id, req.user, req.body);
 
     const isApproved = req.body.action === 'APPROVE';

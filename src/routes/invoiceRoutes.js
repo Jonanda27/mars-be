@@ -22,7 +22,7 @@ router.get('/:id', protect, invoiceController.getInvoiceById);
 router.post('/generate-skrd/:contractId', protect, authorize('superadmin', 'dinas', 'kepala dinas'), invoiceController.generateSkrd);
 router.post('/generate-skrd-overstay/:logId', protect, authorize('superadmin', 'dinas', 'kepala dinas'), invoiceController.generateOverstaySkrd);
 router.post('/:id/upload-receipt', protect, authorize('tenant'), upload.single('receipt'), invoiceController.uploadReceipt);
-router.post('/:id/scan-receipt', protect, invoiceController.scanReceipt);
+router.post('/:id/scan-receipt', protect, authorize('tenant', 'admin', 'admin_mini_airport', 'superadmin', 'dinas', 'kepala dinas'), invoiceController.scanReceipt);
 router.post('/:id/verify', protect, authorize('admin', 'admin_mini_airport', 'superadmin', 'dinas', 'kepala dinas'), invoiceController.verifyPayment);
 router.post('/:id/reject-payment', protect, authorize('admin', 'admin_mini_airport', 'superadmin', 'dinas', 'kepala dinas'), invoiceController.rejectPayment);
 router.post('/:id/generate-penalty', protect, authorize('admin', 'admin_mini_airport', 'superadmin', 'dinas', 'kepala dinas'), invoiceController.generatePenaltyInvoice);

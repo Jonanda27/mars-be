@@ -1,13 +1,17 @@
 const bcrypt = require('bcryptjs');
+const crypto = require('crypto');
 const jwt = require('jsonwebtoken');
 const prisma = require('../config/db');
 
-const JWT_SECRET = process.env.JWT_SECRET || 'secret_key_mars_2026';
+if (!process.env.JWT_SECRET) {
+  throw new Error('FATAL: JWT_SECRET environment variable must be set');
+}
+const JWT_SECRET = process.env.JWT_SECRET;
 const { sendOtpEmail } = require('./emailService');
 
 exports.requestOtp = async (email) => {
-  // Generate 6 digit OTP
-  const otpCode = Math.floor(100000 + Math.random() * 900000).toString();
+  // Generate 6 digit OTP using CSPRNG
+  const otpCode = crypto.randomInt(100000, 1000000).toString();
   const expiresAt = new Date(Date.now() + 5 * 60 * 1000); // 5 minutes
 
   await prisma.otps.upsert({

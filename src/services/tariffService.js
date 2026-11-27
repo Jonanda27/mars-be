@@ -17,6 +17,13 @@ const getTariffById = async (id) => {
 const createTariff = async (data) => {
   const { kode_tarif, jenis_layanan, objek, satuan, tarif, dasar_hukum, valid_from, valid_to, status } = data;
   
+  const parsedTarif = Number.parseFloat(tarif);
+  if (!Number.isFinite(parsedTarif) || parsedTarif <= 0) {
+    const err = new Error('Nilai tarif harus berupa angka positif lebih dari 0');
+    err.statusCode = 400;
+    throw err;
+  }
+
   const existing = await prisma.master_tariffs.findUnique({
     where: { kode_tarif }
   });
@@ -31,7 +38,7 @@ const createTariff = async (data) => {
       jenis_layanan,
       objek,
       satuan,
-      tarif: Number.parseFloat(tarif),
+      tarif: parsedTarif,
       dasar_hukum,
       valid_from: valid_from ? new Date(valid_from) : null,
       valid_to: valid_to ? new Date(valid_to) : null,
@@ -43,6 +50,16 @@ const createTariff = async (data) => {
 const updateTariff = async (id, data) => {
   const { kode_tarif, jenis_layanan, objek, satuan, tarif, dasar_hukum, valid_from, valid_to, status } = data;
 
+  let parsedTarif = undefined;
+  if (tarif !== undefined && tarif !== null && tarif !== '') {
+    parsedTarif = Number.parseFloat(tarif);
+    if (!Number.isFinite(parsedTarif) || parsedTarif <= 0) {
+      const err = new Error('Nilai tarif harus berupa angka positif lebih dari 0');
+      err.statusCode = 400;
+      throw err;
+    }
+  }
+
   return await prisma.master_tariffs.update({
     where: { id: Number.parseInt(id, 10) },
     data: {
@@ -50,7 +67,7 @@ const updateTariff = async (id, data) => {
       jenis_layanan,
       objek,
       satuan,
-      tarif: tarif ? Number.parseFloat(tarif) : undefined,
+      tarif: parsedTarif,
       dasar_hukum,
       valid_from: valid_from ? new Date(valid_from) : null,
       valid_to: valid_to ? new Date(valid_to) : null,

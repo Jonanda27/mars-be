@@ -17,9 +17,31 @@ const otpLimiter = rateLimit({
   legacyHeaders: false, 
 });
 
+const registerLimiter = rateLimit({
+  windowMs: 10 * 60 * 1000,
+  max: 10,
+  message: {
+    success: false,
+    message: "Terlalu banyak percobaan registrasi/verifikasi OTP. Silakan coba lagi setelah 10 menit."
+  },
+  standardHeaders: true,
+  legacyHeaders: false,
+});
+
+const loginLimiter = rateLimit({
+  windowMs: 10 * 60 * 1000,
+  max: 25,
+  message: {
+    success: false,
+    message: "Terlalu banyak percobaan login. Silakan coba lagi setelah 10 menit."
+  },
+  standardHeaders: true,
+  legacyHeaders: false,
+});
+
 router.post('/request-otp', otpLimiter, authController.requestOtp);
-router.post('/register', authController.register);
-router.post('/login', authController.login);
+router.post('/register', registerLimiter, authController.register);
+router.post('/login', loginLimiter, authController.login);
 router.post('/logout', authController.logout);
 router.get('/me', authMiddleware, authController.getMe);
 

@@ -298,6 +298,13 @@ exports.uploadReceipt = async (id, filename, method, amount = null, notes = null
     throw new Error('Tagihan tidak ditemukan');
   }
 
+  const invStatus = (invoice.status || '').toLowerCase();
+  if (['paid', 'lunas', 'cancelled', 'dibatalkan'].includes(invStatus)) {
+    const err = new Error(`Bukti pembayaran tidak dapat diunggah untuk tagihan berstatus ${invoice.status}`);
+    err.statusCode = 400;
+    throw err;
+  }
+
   const currentPaid = Number(invoice.paid_amount || 0);
   const totalDue = Number(invoice.amount) + Number(invoice.penalty_amount || 0);
   const remainingDue = Math.max(0, totalDue - currentPaid);
@@ -380,6 +387,13 @@ exports.verifyPayment = async (id, payload = {}, verifierId = null) => {
 
   if (!invoice) {
     throw new Error('Tagihan tidak ditemukan');
+  }
+
+  const invStatus = (invoice.status || '').toLowerCase();
+  if (['paid', 'lunas', 'cancelled', 'dibatalkan'].includes(invStatus)) {
+    const err = new Error(`Bukti pembayaran tidak dapat diunggah untuk tagihan berstatus ${invoice.status}`);
+    err.statusCode = 400;
+    throw err;
   }
 
   const pendingPayment = invoice.invoice_payments?.[0];
@@ -754,7 +768,16 @@ exports.generateHanggarCheckoutInvoice = async (logId, customRate) => {
   if (log.billing_status === 'Billed') throw new Error('Log pesawat ini sudah memiliki tagihan SKRD');
 
   const calc = await calculateHanggarLogDetails(log);
-  const effectiveRate = customRate ? Number(customRate) : calc.rate_per_night;
+  let effectiveRate = calc.rate_per_night;
+  if (customRate !== undefined && customRate !== null && customRate !== '') {
+    const parsedCustom = Number(customRate);
+    if (!Number.isFinite(parsedCustom) || parsedCustom <= 0) {
+      const err = new Error('Tarif kustom harus berupa angka positif lebih dari 0');
+      err.statusCode = 400;
+      throw err;
+    }
+    effectiveRate = parsedCustom;
+  }
   const totalAmount = calc.total_nights * effectiveRate;
 
   const today = new Date();
@@ -992,12 +1015,28 @@ exports.generatePenaltyInvoice = async (principalInvoiceId, dinasUserId, payload
 
   // Hitung jumlah bulan keterlambatan (pembulatan ke atas per bulan kalender sesuai PP/Perda Retribusi Daerah)
   const monthsOverdue = Math.max(1, Math.ceil(overdueDays / 30));
-  const ratePct = payload.rate_percent_per_month ? Number(payload.rate_percent_per_month) : 1; // 1% per bulan
+  const ratePct = payload.rate_percent_per_month !== undefined && payload.rate_percent_per_month !== ''
+    ? Number(payload.rate_percent_per_month)
+    : 1; // 1% per bulan
+  if (!Number.isFinite(ratePct) || ratePct <= 0) {
+    const err = new Error('Persentase denda per bulan harus lebih dari 0');
+    err.statusCode = 400;
+    throw err;
+  }
   const principalAmount = Number(principalInvoice.amount);
   
   // Custom penalty amount or auto 1% per month
   const calculatedPenalty = Math.round(principalAmount * (ratePct / 100) * monthsOverdue);
-  const penaltyAmount = payload.custom_amount ? Number(payload.custom_amount) : calculatedPenalty;
+  let penaltyAmount = calculatedPenalty;
+  if (payload.custom_amount !== undefined && payload.custom_amount !== null && payload.custom_amount !== '') {
+    const parsedPenalty = Number(payload.custom_amount);
+    if (!Number.isFinite(parsedPenalty) || parsedPenalty <= 0) {
+      const err = new Error('Nominal denda kustom harus berupa angka positif lebih dari 0');
+      err.statusCode = 400;
+      throw err;
+    }
+    penaltyAmount = parsedPenalty;
+  }
 
   const year = today.getFullYear();
   const month = String(today.getMonth() + 1).padStart(2, '0');
@@ -1110,7 +1149,16 @@ exports.reissueCorrectedInvoice = async (invoiceId, dinasUserId, payload = {}) =
   }
 
   const reason = payload.reason || 'Koreksi administratif penetapan SKRD';
-  const newAmount = payload.new_amount ? Number(payload.new_amount) : Number(oldInvoice.amount);
+  let newAmount = Number(oldInvoice.amount);
+  if (payload.new_amount !== undefined && payload.new_amount !== null && payload.new_amount !== '') {
+    const parsedNewAmount = Number(payload.new_amount);
+    if (!Number.isFinite(parsedNewAmount) || parsedNewAmount <= 0) {
+      const err = new Error('Nominal SKRD pengganti harus berupa angka positif lebih dari 0');
+      err.statusCode = 400;
+      throw err;
+    }
+    newAmount = parsedNewAmount;
+  }
   const newDueDate = payload.new_due_date ? new Date(payload.new_due_date) : new Date(oldInvoice.due_date);
 
   // 1. Batalkan SKRD Lama

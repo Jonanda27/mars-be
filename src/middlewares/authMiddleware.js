@@ -1,6 +1,9 @@
 const jwt = require('jsonwebtoken');
 
-const JWT_SECRET = process.env.JWT_SECRET || 'secret_key_mars_2026';
+if (!process.env.JWT_SECRET) {
+  throw new Error('FATAL: JWT_SECRET environment variable must be set');
+}
+const JWT_SECRET = process.env.JWT_SECRET;
 
 const verifyToken = (req, res, next) => {
   const authHeader = req.headers['authorization'];
@@ -8,7 +11,8 @@ const verifyToken = (req, res, next) => {
   let token;
   if (authHeader?.startsWith('Bearer ')) {
     token = authHeader.split(' ')[1];
-  } else if (req.query?.token) {
+  } else if (req.query?.token && (req.path === '/stream' || (req.originalUrl || '').includes('/notifications/stream'))) {
+    // EventSource (SSE) cannot send custom Authorization headers in browsers
     token = req.query.token;
   }
 
@@ -64,7 +68,26 @@ const authorizeRoles = (...roles) => {
   };
 };
 
+/**
+ * Exact role check without expanding 'admin' to ADMIN_SUB_ROLES.
+ * Used for global master-data mutations (tariffs, taxes, airports, zones, parking).
+ */
+const authorizeExactRoles = (...roles) => {
+  return (req, res, next) => {
+    const userRole = normalizeRole(req.user?.role);
+    const hasRole = roles.some(r => normalizeRole(r) === userRole);
+
+    if (!req.user || !hasRole) {
+      const error = new Error(`Role Anda (${req.user?.role}) tidak memiliki izin untuk mengakses resource ini`);
+      error.statusCode = 403;
+      return next(error);
+    }
+    next();
+  };
+};
+
 module.exports = {
   authMiddleware: verifyToken,
-  authorizeRoles
+  authorizeRoles,
+  authorizeExactRoles
 };
