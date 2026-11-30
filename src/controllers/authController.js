@@ -112,3 +112,43 @@ exports.getMe = async (req, res, next) => {
     next(error);
   }
 };
+
+exports.updateProfile = async (req, res, next) => {
+  try {
+    const schema = joi.object({
+      nama_lengkap: joi.string().max(150).allow('', null),
+      nip: joi.string().max(50).allow('', null),
+      jabatan: joi.string().max(150).allow('', null),
+      pangkat: joi.string().max(100).allow('', null),
+      signature_url: joi.string().max(1000000).allow('', null)
+    });
+
+    const { error, value } = schema.validate(req.body);
+    if (error) {
+      const err = new Error(error.details[0].message);
+      err.statusCode = 400;
+      throw err;
+    }
+
+    const updated = await authService.updateUserProfile(req.user.id, value);
+    res.status(200).json({
+      success: true,
+      message: 'Pengaturan profil pejabat berhasil disimpan',
+      data: updated
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+exports.getOfficials = async (req, res, next) => {
+  try {
+    const officials = await authService.getOfficialProfiles();
+    res.status(200).json({
+      success: true,
+      data: officials
+    });
+  } catch (error) {
+    next(error);
+  }
+};

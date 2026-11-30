@@ -153,6 +153,11 @@ model users {
   role              String    @db.VarChar(50)
   airport_id        Int?
   mini_airport_id   Int?
+  nama_lengkap      String?   @db.VarChar(150)
+  nip               String?   @db.VarChar(50)
+  jabatan           String?   @db.VarChar(150)
+  pangkat           String?   @db.VarChar(100)
+  signature_url     String?   @db.Text
   created_at        DateTime? @default(now()) @db.Timestamp(6)
   
   airports          airports?       @relation(fields: [airport_id], references: [id], onDelete: SetNull)
