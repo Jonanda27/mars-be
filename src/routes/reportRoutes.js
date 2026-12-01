@@ -6,7 +6,7 @@ const { authMiddleware: protect, authorizeRoles: authorize } = require('../middl
 router.get(
   '/retribution',
   protect,
-  authorize('admin', 'admin_mini_airport', 'superadmin', 'dinas', 'kepala dinas'),
+  authorize('admin', 'admin_mini_airport', 'superadmin', 'dinas', 'kepala dinas', 'bendahara_penerima', 'bapenda'),
   reportController.getRetributionReport
 );
 

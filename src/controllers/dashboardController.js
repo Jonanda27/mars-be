@@ -15,7 +15,7 @@ exports.getAdminDashboardStats = async (req, res, next) => {
 
 exports.getDinasDashboardStats = async (req, res, next) => {
   try {
-    const stats = await dashboardService.getDinasDashboardStats();
+    const stats = await dashboardService.getDinasDashboardStats(req.user);
     res.status(200).json({
       success: true,
       message: 'Dinas dashboard statistics retrieved successfully',

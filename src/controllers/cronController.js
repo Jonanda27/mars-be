@@ -7,7 +7,7 @@ const triggerBilling = async (req, res, next) => {
         if (result.success) {
             res.status(200).json({
                 message: result.message,
-                generatedCount: result.generatedCount
+                generatedCount: result.awakenedCount ?? result.generatedCount ?? 0
             });
         } else {
             res.status(500).json({

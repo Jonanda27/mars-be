@@ -1,5 +1,6 @@
 const prisma = require('../config/db');
 const { calculateMiniAirportTaxes } = require('./miniAirportBillingService');
+const { getWitDateParts } = require('../utils/domainHelpers');
 
 /**
  * Service Log Realisasi Operasional Mini Airport oleh Petugas Lapangan
@@ -8,7 +9,7 @@ const { calculateMiniAirportTaxes } = require('./miniAirportBillingService');
 // 1. Ambil daftar permohonan Mini Airport aktif yang siap dicatat oleh Petugas Lapangan
 exports.getEligibleMiniAirportApplications = async (officerUser = null) => {
   const where = {
-    application_type: 'Mini Airport',
+    application_type: { in: ['Mini Airport', 'Sewa Mini Airport'] },
     status: { in: ['Aktif', 'Disetujui', 'Approved', 'Signed'] },
     operational_logs: {
       none: {} // HANYA permohonan yang BELUM dicatat realisasinya di lapangan
@@ -52,6 +53,10 @@ exports.createMiniAirportLog = async (officerId, payload, file) => {
 
   if (!app) {
     throw new Error('Permohonan Mini Airport tidak ditemukan');
+  }
+
+  if (['Selesai', 'Expired', 'Ditolak', 'Rejected', 'Batal', 'Dibatalkan', 'Cancelled', 'Telah Mendarat'].includes(app.status)) {
+    throw new Error(`Permohonan berstatus "${app.status}" tidak dapat digunakan untuk mencatat pendaratan baru.`);
   }
 
   let spec = app.specific_needs || {};
@@ -117,7 +122,7 @@ exports.createMiniAirportLog = async (officerId, payload, file) => {
     const activePayung = await prisma.contracts.findFirst({
       where: {
         tenant_id: app.tenant_id,
-        contract_type: 'Payung',
+        contract_type: { contains: 'Payung', mode: 'insensitive' },
         status: { in: ['Aktif', 'Active'] }
       },
       orderBy: { created_at: 'desc' }
@@ -166,7 +171,7 @@ exports.getUnbilledMiniAirportLogs = async (user = null) => {
       billing_status: 'Unbilled',
       exit_time: { not: null }, // Hanya log yang sudah checkout oleh Petugas Lapangan
       OR: [
-        { rental_applications: { application_type: 'Mini Airport' } },
+        { rental_applications: { application_type: { in: ['Mini Airport', 'Sewa Mini Airport'] } } },
         { notes: { contains: 'Mini Airport' } }
       ]
     },
@@ -303,11 +308,13 @@ exports.checkoutMiniAirportLog = async (logId, officerId, payload, file) => {
 
   const exitTime = payload.exit_time ? new Date(payload.exit_time) : new Date();
   const entryDate = new Date(log.entry_time);
+  const entryWit = getWitDateParts(entryDate);
+  const exitWit = getWitDateParts(exitTime);
 
-  // Aturan Batas Jam 17:00 (5 Sore):
-  // Jika checkout beda hari atau checkout jam >= 17 (setelah jam 5 sore), otomatis masuk kategori Menginap (RON)
-  const isDifferentDay = exitTime.toDateString() !== entryDate.toDateString();
-  const isPast17 = exitTime.getHours() >= 17;
+  // Aturan Batas Jam 17:00 WIT (5 Sore):
+  // Jika checkout beda hari atau checkout jam >= 17 WIT (setelah jam 5 sore), otomatis masuk kategori Menginap (RON)
+  const isDifferentDay = exitWit.dateKey !== entryWit.dateKey;
+  const isPast17 = exitWit.hour >= 17;
   const autoIsOvernight = isDifferentDay || isPast17;
 
   const isOvernight = payload.is_overnight !== undefined 
@@ -317,7 +324,7 @@ exports.checkoutMiniAirportLog = async (logId, officerId, payload, file) => {
   let autoNights = 0;
   if (isOvernight) {
     if (isDifferentDay) {
-      const diffDays = Math.max(1, Math.round((exitTime - entryDate) / (1000 * 60 * 60 * 24)));
+      const diffDays = Math.max(1, Math.round((exitWit.startOfDayUtc.getTime() - entryWit.startOfDayUtc.getTime()) / (1000 * 60 * 60 * 24)));
       autoNights = diffDays;
     } else {
       autoNights = 1;
@@ -372,6 +379,173 @@ exports.checkoutMiniAirportLog = async (logId, officerId, payload, file) => {
     }
   });
 
+  // Sinkronisasi status flight_schedules & rental_applications saat checkout Mini Airport
+  if (updatedLog.schedule_id) {
+    await prisma.flight_schedules.update({
+      where: { id: updatedLog.schedule_id },
+      data: { status: 'Checked-Out' }
+    }).catch((err) => console.error('Failed to update Mini Airport schedule status on exit:', err));
+  }
+
+  if (updatedLog.application_id) {
+    const { syncApplicationStatusOnCheckout } = require('./logService');
+    await syncApplicationStatusOnCheckout(updatedLog.application_id, exitTime)
+      .catch((err) => console.error('Failed to sync Mini Airport rental_application status on exit:', err));
+  }
+
   return updatedLog;
+};
+
+// 6. Input Manual Laporan JP3 & JP4 (Jasa Pendaratan, Penempatan, Penyimpanan & PJP2U)
+exports.createManualJpLog = async (officerId, payload, file = null, user = null) => {
+  const regNumber = String(payload.registration_number || '').trim().toUpperCase();
+  if (!regNumber) {
+    throw new Error('Nomor Registrasi Pesawat (Tail Number) wajib diisi');
+  }
+  if (!payload.entry_time) {
+    throw new Error('Waktu Pendaratan (ATA) wajib diisi');
+  }
+
+  const jpType = payload.jp_type || 'JP3 & JP4';
+  const entryTime = new Date(payload.entry_time);
+  const exitTime = payload.exit_time ? new Date(payload.exit_time) : null;
+  const isOvernight = Boolean(payload.is_overnight === 'true' || payload.is_overnight === true);
+  const overnightNights = isOvernight ? Math.max(1, Number.parseInt(payload.overnight_nights, 10) || 1) : 0;
+  const passengersCount = Math.max(0, Number.parseInt(payload.passengers_count, 10) || 0);
+  const stand = (payload.parking_location || 'STAND 01').trim();
+  const airportId = payload.airport_id ? Number.parseInt(payload.airport_id, 10) : (user?.mini_airport_id ? Number(user.mini_airport_id) : null);
+  const airportName = (payload.airport_name || user?.airport_name || 'Lapangan Terbang Perintis').trim();
+  const airportCode = (payload.airport_code || '').trim().toUpperCase();
+  const operatorName = (payload.operator_name || 'Operator Penerbangan').trim();
+
+  // Cari tenant jika sudah terdaftar di sistem
+  let tenantId = payload.tenant_id ? Number.parseInt(payload.tenant_id, 10) : null;
+  if (!tenantId && operatorName) {
+    const matchedTenant = await prisma.tenants.findFirst({
+      where: { nama_perusahaan: { contains: operatorName, mode: 'insensitive' } },
+      select: { id: true }
+    });
+    if (matchedTenant) tenantId = matchedTenant.id;
+  }
+
+  // Cari tipe pesawat jika registrasi terdaftar
+  let aircraftTypeId = null;
+  const matchedAircraft = await prisma.aircrafts.findUnique({
+    where: { registration_number: regNumber },
+    select: { aircraft_type_id: true, tenant_id: true }
+  });
+  if (matchedAircraft) {
+    aircraftTypeId = matchedAircraft.aircraft_type_id;
+    if (!tenantId) tenantId = matchedAircraft.tenant_id;
+  }
+
+  // Pastikan tenant_id selalu terisi (kolom wajib Int pada operational_logs)
+  if (!tenantId) {
+    const fallbackName = operatorName || 'Operator Penerbangan Umum';
+    const existingFallback = await prisma.tenants.findFirst({
+      where: { nama_perusahaan: { equals: fallbackName, mode: 'insensitive' } },
+      select: { id: true }
+    });
+    if (existingFallback) {
+      tenantId = existingFallback.id;
+    } else {
+      const createdTenant = await prisma.tenants.create({
+        data: {
+          nama_perusahaan: fallbackName,
+          jenis_tenant: 'Maskapai',
+          status_verifikasi: 'Verified'
+        },
+        select: { id: true }
+      });
+      tenantId = createdTenant.id;
+    }
+  }
+
+  let evidencePhotoUrl = null;
+  if (file) {
+    const rawPath = file.secure_url || file.path || '';
+    evidencePhotoUrl = rawPath ? rawPath.replaceAll('\\', '/') : null;
+  }
+
+  const taxResult = await calculateMiniAirportTaxes({
+    aircraft_type_id: aircraftTypeId,
+    aircraft_type_name: payload.aircraft_type || 'Pesawat Perintis',
+    passengers_count: passengersCount,
+    is_overnight: isOvernight,
+    overnight_nights: overnightNights
+  });
+
+  const manualAmount = payload.manual_total_amount !== undefined && payload.manual_total_amount !== ''
+    ? Number(payload.manual_total_amount)
+    : null;
+  const finalAmount = manualAmount !== null && Number.isFinite(manualAmount) && manualAmount >= 0
+    ? manualAmount
+    : taxResult.totalAmount;
+
+  const notesData = {
+    service_type: 'Mini Airport',
+    source: 'MANUAL_JP3_JP4',
+    jp_type: jpType,
+    jp3_number: (payload.jp3_number || '').trim(),
+    jp4_number: (payload.jp4_number || '').trim(),
+    flight_number: (payload.flight_number || '').trim().toUpperCase(),
+    flight_type: payload.flight_type || 'Non-Niaga / Perintis',
+    origin: (payload.origin || '').trim().toUpperCase(),
+    destination: (payload.destination || '').trim().toUpperCase(),
+    operator_name: operatorName,
+    mtow_kg: Number(payload.mtow_kg || 0) || null,
+    airport_id: airportId,
+    airport_name: airportName,
+    airport_code: airportCode,
+    registration_number: regNumber,
+    aircraft_type: payload.aircraft_type || 'Pesawat Perintis',
+    aircraft_type_id: aircraftTypeId,
+    passengers_count: passengersCount,
+    is_overnight: isOvernight,
+    overnight_nights: overnightNights,
+    allocated_stand: stand,
+    remarks: (payload.remarks || '').trim(),
+    estimated_taxes: taxResult.taxes,
+    estimated_total: finalAmount,
+    final_taxes: taxResult.taxes,
+    final_total: finalAmount
+  };
+
+  return await prisma.operational_logs.create({
+    data: {
+      registration_number: regNumber,
+      tenant_id: tenantId,
+      asset_id: null,
+      contract_id: null,
+      application_id: null,
+      entry_time: entryTime,
+      exit_time: exitTime,
+      is_overnight: isOvernight,
+      parking_location: `${stand} - ${airportName}`,
+      evidence_photo: evidencePhotoUrl,
+      notes: JSON.stringify(notesData),
+      officer_id: Number.parseInt(officerId, 10),
+      billing_status: 'Unbilled',
+      amount: finalAmount
+    },
+    include: {
+      tenants: true,
+      officer: { select: { id: true, username: true } },
+      contracts: true
+    }
+  });
+};
+
+// 7. Import Massal Laporan Manual JP3 & JP4
+exports.bulkImportManualJpLogs = async (officerId, records = [], user = null) => {
+  if (!Array.isArray(records) || records.length === 0) {
+    throw new Error('Minimal 1 baris data JP3/JP4 diperlukan untuk import');
+  }
+  const created = [];
+  for (const row of records) {
+    const log = await exports.createManualJpLog(officerId, row, null, user);
+    created.push(log);
+  }
+  return created;
 };
 

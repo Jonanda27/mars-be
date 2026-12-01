@@ -1,4 +1,5 @@
 const tenantService = require('../services/tenantService');
+const { normalizeRole } = require('../middlewares/authMiddleware');
 const { createNotification, notifyRole, getTenantUserId } = require('./notificationController');
 
 exports.getTenants = async (req, res, next) => {
@@ -11,7 +12,7 @@ exports.getTenants = async (req, res, next) => {
 };
 
 const checkTenantAccess = (targetTenantId, user, res, allowStaffRoles) => {
-  const userRole = (user?.role || '').toLowerCase().trim();
+  const userRole = normalizeRole ? normalizeRole(user?.role) : (user?.role || '').toLowerCase().trim();
   if (userRole === 'tenant') {
     if (Number(targetTenantId) !== Number(user?.tenant_id)) {
       res.status(403).json({ success: false, message: 'Akses ditolak: Anda tidak berhak mengakses data mitra lain.' });
@@ -19,7 +20,8 @@ const checkTenantAccess = (targetTenantId, user, res, allowStaffRoles) => {
     }
     return true;
   }
-  const staffAllowed = allowStaffRoles.some(r => userRole === r || (r === 'admin' && ['admin_hanggar', 'admin_apron', 'admin_ruangan'].includes(userRole)));
+  const normalizedAllowed = allowStaffRoles.map(r => (normalizeRole ? normalizeRole(r) : r.toLowerCase().trim()));
+  const staffAllowed = normalizedAllowed.some(r => userRole === r || (r === 'admin' && ['admin_hanggar', 'admin_apron', 'admin_ruangan'].includes(userRole)));
   if (!staffAllowed) {
     res.status(403).json({ success: false, message: `Role Anda (${user?.role}) tidak memiliki izin untuk mengakses resource ini` });
     return false;
@@ -29,7 +31,7 @@ const checkTenantAccess = (targetTenantId, user, res, allowStaffRoles) => {
 
 exports.getTenant = async (req, res, next) => {
   try {
-    if (!checkTenantAccess(req.params.id, req.user, res, ['admin', 'admin_mini_airport', 'superadmin', 'dinas', 'kepala dinas', 'petugas', 'petugas_mini_airport'])) return;
+    if (!checkTenantAccess(req.params.id, req.user, res, ['admin', 'admin_mini_airport', 'superadmin', 'dinas', 'kepala dinas', 'bendahara_penerima', 'bapenda', 'petugas', 'petugas_mini_airport'])) return;
     const tenant = await tenantService.fetchTenantById(req.params.id);
     res.status(200).json({ success: true, data: tenant });
   } catch (error) {

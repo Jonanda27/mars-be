@@ -12,12 +12,13 @@ exports.calculateParkingFee = async (parking_location, is_overnight, aircraft_ty
 
   // Jika menginap (melewati jam 17.00 WIT), hitung berdasarkan Lokasi & Tipe Pesawat
   // Kita cari tarif aktif dari master_tariffs
-  let jenis_layanan = parking_location === 'Apron' ? 'Sewa Apron' : 'Sewa Hanggar';
+  const isApronLocation = (parking_location || '').toLowerCase().includes('apron');
+  let jenis_layanan = isApronLocation ? 'Sewa Apron' : 'Sewa Hanggar';
 
   const tariff = await prisma.master_tariffs.findFirst({
     where: {
       jenis_layanan: {
-        contains: parking_location === 'Apron' ? 'Apron' : 'Hanggar',
+        contains: isApronLocation ? 'Apron' : 'Hanggar',
         mode: 'insensitive'
       },
       aircraft_type_id: aircraft_type_id,
@@ -34,7 +35,7 @@ exports.calculateParkingFee = async (parking_location, is_overnight, aircraft_ty
     const generalTariff = await prisma.master_tariffs.findFirst({
       where: {
         jenis_layanan: {
-          contains: parking_location === 'Apron' ? 'Apron' : 'Hanggar',
+          contains: isApronLocation ? 'Apron' : 'Hanggar',
           mode: 'insensitive'
         },
         status: 'Active'

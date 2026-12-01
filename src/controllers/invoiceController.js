@@ -173,7 +173,7 @@ exports.generateSkrd = async (req, res, next) => {
   try {
     const contractId = req.params.contractId;
     const invoice = await invoiceService.generateInvoice(contractId);
-    notifyNewSkrd(invoice);
+    await notifyNewSkrd(invoice).catch((err) => console.error('notifyNewSkrd error:', err));
     res.status(201).json({ success: true, data: invoice, message: 'SKRD berhasil diterbitkan' });
   } catch (error) {
     next(error);
@@ -184,7 +184,7 @@ exports.generateOverstaySkrd = async (req, res, next) => {
   try {
     const logId = req.params.logId;
     const invoice = await invoiceService.generateOverstaySkrd(logId);
-    notifyNewSkrd(invoice);
+    await notifyNewSkrd(invoice).catch((err) => console.error('notifyNewSkrd error:', err));
     res.status(201).json({ success: true, data: invoice, message: 'SKRD Overstay berhasil diterbitkan' });
   } catch (error) {
     next(error);
@@ -207,7 +207,7 @@ exports.generateHanggarCheckoutInvoice = async (req, res, next) => {
       return res.status(400).json({ success: false, message: 'log_id wajib disertakan' });
     }
     const invoice = await invoiceService.generateHanggarCheckoutInvoice(log_id, custom_rate);
-    notifyNewSkrd(invoice);
+    await notifyNewSkrd(invoice).catch((err) => console.error('notifyNewSkrd error:', err));
     res.status(201).json({ success: true, data: invoice, message: 'SKRD Sewa Hanggar (Check-Out) berhasil diterbitkan' });
   } catch (error) {
     next(error);
@@ -217,7 +217,7 @@ exports.generateHanggarCheckoutInvoice = async (req, res, next) => {
 exports.generateHanggarPeriodicInvoice = async (req, res, next) => {
   try {
     const invoice = await invoiceService.generateHanggarPeriodicInvoice(req.body);
-    notifyNewSkrd(invoice);
+    await notifyNewSkrd(invoice).catch((err) => console.error('notifyNewSkrd error:', err));
     res.status(201).json({ success: true, data: invoice, message: 'SKRD Sewa Hanggar Rekapitulasi berhasil diterbitkan' });
   } catch (error) {
     next(error);
@@ -229,7 +229,7 @@ exports.generateMiniAirportSkrd = async (req, res, next) => {
     const logId = req.params.logId;
     const issuedBy = req.user?.username ? `Dinas Perhubungan (${req.user.username})` : 'Dinas Perhubungan Papua Tengah';
     const invoice = await invoiceService.generateMiniAirportSkrd(logId, { issued_by: issuedBy });
-    notifyNewSkrd(invoice);
+    await notifyNewSkrd(invoice).catch((err) => console.error('notifyNewSkrd error:', err));
     res.status(201).json({ success: true, data: invoice, message: 'SKRD Mini Airport berhasil diterbitkan' });
   } catch (error) {
     next(error);

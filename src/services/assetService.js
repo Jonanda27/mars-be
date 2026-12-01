@@ -1,12 +1,12 @@
 const prisma = require('../config/db');
+const { safeJsonParse, isHanggarLocation, getAircraftEffectiveArea, getWitDateParts } = require('../utils/domainHelpers');
 
 exports.fetchAssets = async (airportId) => {
   let whereClause = {};
   if (airportId) {
     whereClause = { airport_id: parseInt(airportId) };
   }
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
+  const today = getWitDateParts(new Date()).startOfDayUtc;
 
   const [assets, activeLogs, allAircrafts, activeRentals] = await Promise.all([
     prisma.assets.findMany({
@@ -192,7 +192,7 @@ exports.getHangarCapacity = async (assetId, excludeApplicationId = null) => {
   const asset = await prisma.assets.findUnique({ where: { id: parseInt(assetId) } });
   if (!asset) throw new Error('Asset not found');
 
-  if (asset.jenis_aset !== 'Hanggar') {
+  if (!isHanggarLocation(asset.jenis_aset)) {
     return {
       isHangar: false,
       totalArea: parseFloat(asset.luas || 0),
@@ -201,8 +201,7 @@ exports.getHangarCapacity = async (assetId, excludeApplicationId = null) => {
     };
   }
 
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
+  const today = getWitDateParts(new Date()).startOfDayUtc;
 
   const whereClause = {
     asset_id: parseInt(assetId),
@@ -237,20 +236,19 @@ exports.getHangarCapacity = async (assetId, excludeApplicationId = null) => {
 
   let usedArea = 0;
   for (const app of activeApplications) {
-    const spec = typeof app.specific_needs === 'string'
-      ? JSON.parse(app.specific_needs)
-      : (app.specific_needs || {});
+    const spec = safeJsonParse(app.specific_needs, {});
 
-    if (Array.isArray(spec.aircraft_details)) {
+    if (Array.isArray(spec.aircraft_details) && spec.aircraft_details.length > 0) {
       for (const detail of spec.aircraft_details) {
-        if (detail.luas_efektif_m2) {
-          usedArea += parseFloat(detail.luas_efektif_m2);
+        const area = getAircraftEffectiveArea(detail);
+        if (area > 0) {
+          usedArea += area;
         } else if (detail.aircraft_type_id) {
           const aircraftType = await prisma.aircraft_types.findUnique({
             where: { id: parseInt(detail.aircraft_type_id) }
           });
           if (aircraftType && aircraftType.luas_efektif_m2) {
-            usedArea += parseFloat(aircraftType.luas_efektif_m2);
+            usedArea += Number.parseFloat(aircraftType.luas_efektif_m2) || 0;
           }
         }
       }
@@ -261,7 +259,7 @@ exports.getHangarCapacity = async (assetId, excludeApplicationId = null) => {
           include: { aircraft_types: true }
         });
         if (aircraft && aircraft.aircraft_types && aircraft.aircraft_types.luas_efektif_m2) {
-          usedArea += parseFloat(aircraft.aircraft_types.luas_efektif_m2);
+          usedArea += Number.parseFloat(aircraft.aircraft_types.luas_efektif_m2) || 0;
         }
       }
     }

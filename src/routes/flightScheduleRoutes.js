@@ -22,8 +22,32 @@ const storage = multer.diskStorage({
   }
 });
 
+const flightPlanFileFilter = (req, file, cb) => {
+  const allowedMimes = ['application/pdf', 'image/jpeg', 'image/png', 'image/jpg'];
+  const allowedExts = ['.pdf', '.jpg', '.jpeg', '.png'];
+  const ext = path.extname(file.originalname || '').toLowerCase();
+  if (allowedMimes.includes(file.mimetype) && allowedExts.includes(ext)) {
+    cb(null, true);
+  } else {
+    const err = new Error('Format dokumen tidak didukung. Hanya PDF, JPG, dan PNG yang diperbolehkan.');
+    err.statusCode = 400;
+    cb(err, false);
+  }
+};
+
+const pdfOnlyFilter = (req, file, cb) => {
+  if (file.mimetype === 'application/pdf' || path.extname(file.originalname || '').toLowerCase() === '.pdf') {
+    cb(null, true);
+  } else {
+    const err = new Error('Tiket izin masuk wajib berformat PDF.');
+    err.statusCode = 400;
+    cb(err, false);
+  }
+};
+
 const upload = multer({ 
   storage,
+  fileFilter: flightPlanFileFilter,
   limits: { fileSize: 5 * 1024 * 1024 } // 5MB
 });
 
@@ -44,6 +68,7 @@ const permitStorage = multer.diskStorage({
 
 const permitUpload = multer({
   storage: permitStorage,
+  fileFilter: pdfOnlyFilter,
   limits: { fileSize: 10 * 1024 * 1024 }
 });
 

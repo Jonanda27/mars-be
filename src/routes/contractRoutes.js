@@ -20,7 +20,7 @@ router.post('/emergency', authMiddleware, authorizeRoles('admin', 'admin_mini_ai
 router.get('/', authMiddleware, authorizeRoles('admin', 'admin_mini_airport', 'superadmin', 'dinas', 'kepala dinas'), contractController.getAllContracts);
 router.get('/:id', authMiddleware, authorizeRoles('admin', 'admin_mini_airport', 'superadmin', 'dinas', 'kepala dinas'), contractController.getContractById);
 router.put('/:id', authMiddleware, authorizeRoles('admin', 'admin_mini_airport', 'superadmin', 'dinas', 'kepala dinas'), contractController.updateContract);
-router.patch('/:id/approve-kadis', authMiddleware, authorizeRoles('admin', 'admin_mini_airport', 'superadmin', 'dinas', 'kepala dinas'), contractController.approveByKadis);
+router.patch('/:id/approve-kadis', authMiddleware, authorizeRoles('admin', 'admin_mini_airport', 'superadmin', 'dinas', 'kepala dinas'), upload.single('signed_file'), contractController.approveByKadis);
 router.patch('/:id/reject-kadis', authMiddleware, authorizeRoles('admin', 'admin_mini_airport', 'superadmin', 'dinas', 'kepala dinas'), contractController.rejectByKadis);
 router.put('/:id/verify', authMiddleware, authorizeRoles('admin', 'admin_mini_airport', 'superadmin', 'dinas', 'kepala dinas'), contractController.verifyContract);
 router.put('/:id/terminate', authMiddleware, authorizeRoles('admin', 'admin_mini_airport', 'superadmin', 'dinas', 'kepala dinas'), contractController.terminateContract);

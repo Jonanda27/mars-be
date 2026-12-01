@@ -1,15 +1,25 @@
 const prisma = require('../config/db');
 const emailService = require('../services/emailService');
+const { filterInvoicesByScope } = require('../utils/adminScope');
 
 const getAllWarnings = async (req, res, next) => {
   try {
-    const warnings = await prisma.warnings.findMany({
+    const rawWarnings = await prisma.warnings.findMany({
       include: {
         tenants: true,
-        invoices: true
+        invoices: {
+          include: {
+            contracts: { include: { assets: true } }
+          }
+        }
       },
       orderBy: { created_at: 'desc' }
     });
+
+    const warningsWithInv = rawWarnings.filter(w => w.invoices);
+    const scopedInvoices = filterInvoicesByScope(warningsWithInv.map(w => w.invoices), req.user);
+    const allowedInvIds = new Set(scopedInvoices.map(i => i.id));
+    const warnings = rawWarnings.filter(w => !w.invoice_id || allowedInvIds.has(w.invoice_id));
 
     res.json({
       success: true,
@@ -50,19 +60,28 @@ const getTenantWarnings = async (req, res, next) => {
 
 const sendWarningEmail = async (req, res, next) => {
   try {
-    const { id } = req.params;
+    const warningId = Number.parseInt(req.params.id, 10);
+    if (Number.isNaN(warningId)) {
+      return res.status(400).json({ success: false, message: 'ID Surat Peringatan tidak valid' });
+    }
     const warning = await prisma.warnings.findUnique({
-      where: { id: Number(id) },
+      where: { id: warningId },
       include: {
         tenants: {
           include: { users: true }
         },
-        invoices: true
+        invoices: {
+          include: { contracts: { include: { assets: true } } }
+        }
       }
     });
 
     if (!warning) {
       return res.status(404).json({ success: false, message: 'Surat Peringatan tidak ditemukan' });
+    }
+
+    if (warning.invoices && filterInvoicesByScope([warning.invoices], req.user).length === 0) {
+      return res.status(403).json({ success: false, message: 'Anda tidak memiliki akses ke Surat Peringatan ini' });
     }
 
     const recipientEmail = req.body?.recipient_email || warning.tenants?.email || warning.tenants?.users?.username;

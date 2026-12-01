@@ -54,3 +54,30 @@ exports.checkoutMiniAirportLog = async (req, res, next) => {
   }
 };
 
+exports.createManualJpLog = async (req, res, next) => {
+  try {
+    const newLog = await miniAirportLogService.createManualJpLog(req.user.id, req.body, req.file, req.user);
+    res.status(201).json({
+      success: true,
+      message: 'Laporan manual JP3/JP4 berhasil dicatat ke sistem.',
+      data: newLog
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+exports.bulkImportManualJpLogs = async (req, res, next) => {
+  try {
+    const { records } = req.body;
+    const created = await miniAirportLogService.bulkImportManualJpLogs(req.user.id, records, req.user);
+    res.status(201).json({
+      success: true,
+      message: `${created.length} data laporan manual JP3/JP4 berhasil diimport.`,
+      data: created
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+

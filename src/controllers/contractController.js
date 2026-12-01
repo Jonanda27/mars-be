@@ -149,7 +149,8 @@ exports.approveByKadis = async (req, res, next) => {
     const allowed = await checkContractScope(req.params.id, req.user, res);
     if (!allowed) return;
     const kadisName = req.user?.username ? `Kepala Dinas (${req.user.username})` : 'Kepala Dinas Perhubungan';
-    const updatedContract = await contractService.approveContractByKadis(req.params.id, kadisName);
+    const kadisSignedDocUrl = req.file ? req.file.path : null;
+    const updatedContract = await contractService.approveContractByKadis(req.params.id, kadisName, kadisSignedDocUrl);
 
     // Notify Tenant
     const tenantUserId = await getTenantUserId(updatedContract.tenant_id);

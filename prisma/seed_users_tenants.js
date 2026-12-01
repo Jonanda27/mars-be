@@ -168,6 +168,22 @@ async function main() {
       mini_airport_id: null
     },
 
+    // 7b. Bendahara Penerima
+    {
+      username: 'bendahara',
+      role: 'bendahara_penerima',
+      airport_id: null,
+      mini_airport_id: null
+    },
+
+    // 7c. BAPENDA (Monitoring Pemasukan & Piutang Daerah)
+    {
+      username: 'bapenda',
+      role: 'bapenda',
+      airport_id: null,
+      mini_airport_id: null
+    },
+
     // 8. Tenant (Mitra Maskapai)
     {
       username: 'tenant_user',

@@ -51,11 +51,13 @@ const resolveCompanyName = async (req) => {
       console.error('Failed to fetch tenant name for Cloudinary folder:', err);
     }
   }
-  // Cek jika route memiliki parameter invoice id (misal: /api/invoices/:id/upload-receipt)
-  if (req.params?.id && !Number.isNaN(Number(req.params.id))) {
+  // Cek jika route memiliki parameter invoice id (hanya pada endpoint /invoices/:id/...)
+  const rawId = String(req.params?.id || '').trim();
+  const isInvoiceRoute = (req.originalUrl || '').includes('/invoices');
+  if (isInvoiceRoute && /^\d+$/.test(rawId)) {
     try {
       const inv = await prisma.invoices.findUnique({
-        where: { id: Number.parseInt(req.params.id, 10) },
+        where: { id: Number.parseInt(rawId, 10) },
         include: { tenants: { select: { nama_perusahaan: true } } }
       });
       if (inv?.tenants?.nama_perusahaan) {
@@ -94,9 +96,13 @@ const storage = new CloudinaryStorage({
     // Generate unique id using safe random integer
     const uniqueSuffix = `${Date.now()}-${crypto.randomInt(1, 1e9)}`;
     
-    // Removing extension from original name for public_id
+    // Removing extension from original name and sanitizing for Cloudinary public_id
     const ext = path.extname(file.originalname);
-    const basename = path.basename(file.originalname, ext);
+    const rawBasename = path.basename(file.originalname, ext);
+    const basename = rawBasename
+      .replace(/[^a-zA-Z0-9_-]/g, '_')
+      .replace(/_+/g, '_')
+      .replace(/^_|_$/g, '') || 'document';
 
     const companyName = await resolveCompanyName(req);
 
@@ -127,7 +133,9 @@ const fileFilter = (req, file, cb) => {
   if (allowedMimeTypes.includes(file.mimetype)) {
     cb(null, true);
   } else {
-    cb(new Error('Invalid file type. Only PDF, JPG, and PNG are allowed.'), false);
+    const err = new Error('Invalid file type. Only PDF, JPG, and PNG are allowed.');
+    err.statusCode = 400;
+    cb(err, false);
   }
 };
 

@@ -42,6 +42,9 @@ const normalizeRole = (r) => {
   if (lower === 'petugas lapangan mini airport' || lower === 'petugas_mini_airport') return 'petugas_mini_airport';
   if (lower === 'petugas lapangan' || lower === 'warden') return 'petugas';
   if (lower === 'super admin') return 'superadmin';
+  if (lower === 'kadis') return 'kepala dinas';
+  if (lower === 'bendahara' || lower === 'bendahara penerima' || lower === 'bendahara_penerima') return 'bendahara_penerima';
+  if (lower === 'bapenda' || lower.includes('bapenda')) return 'bapenda';
   if (lower === 'adminhanggar' || lower === 'adminhangar') return 'admin_hanggar';
   if (lower === 'adminapron') return 'admin_apron';
   if (lower === 'adminruangan') return 'admin_ruangan';
@@ -89,5 +92,6 @@ const authorizeExactRoles = (...roles) => {
 module.exports = {
   authMiddleware: verifyToken,
   authorizeRoles,
-  authorizeExactRoles
+  authorizeExactRoles,
+  normalizeRole
 };

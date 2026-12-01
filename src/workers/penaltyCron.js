@@ -1,22 +1,22 @@
 const cron = require('node-cron');
 const prisma = require('../config/db');
-const dayjs = require('dayjs');
+const { getWitDateParts } = require('../utils/domainHelpers');
 
-// Run everyday at Midnight: '0 0 * * *'
+// Run everyday at Midnight WIT: '0 0 * * *'
 const initPenaltyCron = () => {
   cron.schedule('0 0 * * *', async () => {
     console.log('[Cron] Running daily penalty check for Overdue invoices...');
     try {
-      const today = dayjs().startOf('day');
+      const todayWit = getWitDateParts(new Date());
 
-      // Find all invoices that are Unpaid or Overdue and past their due_date
+      // Find all invoices that are Unpaid, Overdue, or Partially Paid and past their due_date
       const invoices = await prisma.invoices.findMany({
         where: {
           status: {
-            in: ['Unpaid', 'Overdue']
+            in: ['Unpaid', 'Overdue', 'Partially Paid']
           },
           due_date: {
-            lt: today.toDate()
+            lt: todayWit.startOfDayUtc
           }
         },
         include: {
@@ -28,27 +28,23 @@ const initPenaltyCron = () => {
 
       for (const invoice of invoices) {
         if (!invoice.due_date) continue;
-        
-        // Hitung selisih hari keterlambatan
-        const due = dayjs(invoice.due_date).startOf('day');
-        const diffDays = today.diff(due, 'day');
-        
-        if (diffDays >= 30) {
-          // Rumus: floor(hari / 30) -> menghitung full bulan telat
-          let bulanTelat = Math.floor(diffDays / 30);
-          
-          // Batas maksimum denda 24 bulan
-          bulanTelat = Math.min(bulanTelat, 24);
 
-          if (bulanTelat > 0) {
-            // Hitung penalti (1% per bulan telat dari pokok)
-            const baseAmount = Number(invoice.amount);
-            const penaltyAmount = baseAmount * 0.01 * bulanTelat;
+        // Hitung selisih hari keterlambatan (WIT)
+        const dueWit = getWitDateParts(invoice.due_date);
+        const diffDays = Math.floor((todayWit.startOfDayUtc.getTime() - dueWit.startOfDayUtc.getTime()) / (1000 * 60 * 60 * 24));
+
+        if (diffDays >= 14) {
+          // Rumus selaras dengan contractMonitor (Perbup 25/2024): 1% per bulan dari sisa pokok, maks 24 bulan
+          const bulanTelat = Math.min(Math.ceil(diffDays / 30), 24);
+          const remainingPrincipal = Math.max(0, Number(invoice.amount) - Number(invoice.paid_amount || 0));
+
+          if (bulanTelat > 0 && remainingPrincipal > 0) {
+            const penaltyAmount = remainingPrincipal * 0.01 * bulanTelat;
 
             await prisma.invoices.update({
               where: { id: invoice.id },
               data: {
-                status: 'Overdue',
+                status: invoice.status === 'Partially Paid' ? 'Partially Paid' : 'Overdue',
                 penalty_amount: penaltyAmount
               }
             });

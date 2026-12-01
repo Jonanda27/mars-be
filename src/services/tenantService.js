@@ -85,13 +85,17 @@ function calculateRiskProfile(tenant) {
   const invoices = tenant.invoices || [];
   const contracts = tenant.contracts || [];
 
-  const total_tagihan = invoices.reduce((sum, inv) => sum + parseFloat(inv.amount), 0);
-  const tunggakan = invoices
-    .filter(inv => inv.status === 'Unpaid' || inv.status === 'Overdue')
-    .reduce((sum, inv) => sum + parseFloat(inv.amount), 0);
+  const total_tagihan = invoices.reduce((sum, inv) => sum + (Number(inv.amount || 0) + Number(inv.penalty_amount || 0)), 0);
+  const unpaidStatuses = ['unpaid', 'overdue', 'partially paid', 'pending verification', 'menunggu verifikasi', 'terbit'];
+  const unpaidInvoices = invoices.filter(inv => unpaidStatuses.includes((inv.status || '').trim().toLowerCase()));
+  const tunggakan = unpaidInvoices.reduce((sum, inv) => {
+    const total = Number(inv.amount || 0) + Number(inv.penalty_amount || 0);
+    const paid = Number(inv.paid_amount || 0);
+    return sum + Math.max(0, total - paid);
+  }, 0);
 
   let umur_piutang = 0;
-  const overdueInvoices = invoices.filter(inv => (inv.status === 'Unpaid' || inv.status === 'Overdue') && inv.due_date);
+  const overdueInvoices = unpaidInvoices.filter(inv => inv.due_date);
   
   if (overdueInvoices.length > 0) {
     const now = new Date();
@@ -107,7 +111,7 @@ function calculateRiskProfile(tenant) {
     umur_piutang = maxDays;
   }
 
-  const activeContracts = contracts.filter(c => c.status === 'Active');
+  const activeContracts = contracts.filter(c => ['active', 'aktif'].includes((c.status || '').trim().toLowerCase()));
   const status_kontrak = activeContracts.length > 0 ? 'Active' : 'No Active Contracts';
 
   let status_pembayaran = 'Current';

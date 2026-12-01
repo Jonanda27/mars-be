@@ -1,17 +1,20 @@
 const prisma = require('../config/db');
 const emailService = require('./emailService');
+const { safeJsonParse, getWitDateParts } = require('../utils/domainHelpers');
 
-// Helper: Generate Schedule Number: SCH/YYYY/MM/XXXX
+// Helper: Generate Schedule Number: SCH/YYYY/MM/XXXX (WIT)
 const generateScheduleNumber = async () => {
-  const date = new Date();
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const wit = getWitDateParts(new Date());
+  const year = wit.year;
+  const month = String(wit.month + 1).padStart(2, '0');
+  const startOfMonthUtc = new Date(Date.UTC(year, wit.month, 1, 0, 0, 0, 0) - 9 * 60 * 60 * 1000);
+  const startOfNextMonthUtc = new Date(Date.UTC(year, wit.month + 1, 1, 0, 0, 0, 0) - 9 * 60 * 60 * 1000);
 
   const countThisMonth = await prisma.flight_schedules.count({
     where: {
       created_at: {
-        gte: new Date(year, date.getMonth(), 1),
-        lt: new Date(year, date.getMonth() + 1, 1)
+        gte: startOfMonthUtc,
+        lt: startOfNextMonthUtc
       }
     }
   });
@@ -42,7 +45,7 @@ exports.createSchedule = async (tenantId, payload, fileUrl) => {
     include: {
       assets: true,
       rental_applications: {
-        where: { application_type: { in: ['Sewa Hanggar', 'Sewa Apron'] } },
+        where: { application_type: { in: ['Sewa Hanggar', 'Sewa Apron', 'Hybrid', 'Sewa Hybrid'] } },
         orderBy: { id: 'desc' }
       }
     },
@@ -62,7 +65,7 @@ exports.createSchedule = async (tenantId, payload, fileUrl) => {
       include: {
         assets: true,
         rental_applications: {
-          where: { application_type: { in: ['Sewa Hanggar', 'Sewa Apron'] } },
+          where: { application_type: { in: ['Sewa Hanggar', 'Sewa Apron', 'Hybrid', 'Sewa Hybrid'] } },
           orderBy: { id: 'desc' }
         }
       },
@@ -74,10 +77,9 @@ exports.createSchedule = async (tenantId, payload, fileUrl) => {
     throw new Error('Anda belum memiliki Kontrak Payung (PKS Induk) yang aktif. Silakan ajukan Kontrak Payung terlebih dahulu.');
   }
 
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  if (activePayung.end_date && new Date(activePayung.end_date) < today) {
-    throw new Error(`Masa berlaku Kontrak Payung Anda telah berakhir pada ${new Date(activePayung.end_date).toLocaleDateString('id-ID')}. Silakan lakukan perpanjangan Kontrak Payung terlebih dahulu.`);
+  const today = getWitDateParts(new Date()).startOfDayUtc;
+  if (activePayung.end_date && getWitDateParts(activePayung.end_date).startOfDayUtc < today) {
+    throw new Error(`Masa berlaku Kontrak Payung Anda telah berakhir pada ${new Date(activePayung.end_date).toLocaleDateString('id-ID', { timeZone: 'Asia/Jayapura' })}. Silakan lakukan perpanjangan Kontrak Payung terlebih dahulu.`);
   }
 
   // 2. Validasi Armada Pesawat
@@ -156,18 +158,28 @@ exports.createSchedule = async (tenantId, payload, fileUrl) => {
     throw new Error('Format tanggal dan jam estimasi kedatangan tidak valid');
   }
 
-  // Cari rental_application Sewa Hanggar/Apron aktif untuk tenant ini (bukan Mini Airport)
+  // Cari rental_application Sewa Hanggar/Apron/Hybrid aktif untuk tenant ini (bukan Mini Airport)
+  const MOZES_AVIATION_APPLICATION_TYPES = [
+    'Sewa Hanggar',
+    'Sewa Apron',
+    'Sewa Hanggar & Apron (Hybrid)',
+    'Sewa Hanggar & Apron'
+  ];
+  const TERMINAL_APP_STATUSES = ['Selesai', 'Expired', 'Ditolak', 'Rejected', 'Batal', 'Dibatalkan', 'Cancelled'];
+
   let hanggarApp = null;
   if (payload.rental_application_id) {
     hanggarApp = await prisma.rental_applications.findFirst({
-      where: { 
+      where: {
         id: Number.parseInt(payload.rental_application_id, 10),
-        application_type: { in: ['Sewa Hanggar', 'Sewa Apron'] }
+        tenant_id: parsedTenantId,
+        application_type: { in: MOZES_AVIATION_APPLICATION_TYPES },
+        status: { notIn: TERMINAL_APP_STATUSES }
       },
       include: { assets: true }
     });
     if (!hanggarApp) {
-      throw new Error('Permohonan yang dipilih bukan permohonan Sewa Hanggar/Apron Bandara Mozes Kilangin');
+      throw new Error('Permohonan yang dipilih bukan permohonan Sewa Hanggar/Apron Bandara Mozes Kilangin yang aktif');
     }
   }
 
@@ -175,7 +187,7 @@ exports.createSchedule = async (tenantId, payload, fileUrl) => {
     const allTenantHanggarApps = await prisma.rental_applications.findMany({
       where: {
         tenant_id: parsedTenantId,
-        application_type: { in: ['Sewa Hanggar', 'Sewa Apron'] },
+        application_type: { in: MOZES_AVIATION_APPLICATION_TYPES },
         status: { in: ['Aktif', 'Active', 'Disetujui', 'Approved', 'Signed', 'Draft Kontrak', 'Surat Disetujui'] },
         start_date: { not: null },
         end_date: { not: null }
@@ -186,7 +198,7 @@ exports.createSchedule = async (tenantId, payload, fileUrl) => {
 
     if (selectedAircraft) {
       hanggarApp = allTenantHanggarApps.find(a => {
-        const spec = typeof a.specific_needs === 'string' ? JSON.parse(a.specific_needs) : (a.specific_needs || {});
+        const spec = safeJsonParse(a.specific_needs, {});
         const ids = spec.aircraft_ids || [];
         return ids.map(String).includes(String(selectedAircraft.id));
       });
@@ -204,13 +216,11 @@ exports.createSchedule = async (tenantId, payload, fileUrl) => {
   const serviceStartDate = hanggarApp.start_date;
   const serviceEndDate = hanggarApp.end_date;
 
-  const serviceStart = new Date(serviceStartDate);
-  serviceStart.setHours(0, 0, 0, 0);
-  const serviceEnd = new Date(serviceEndDate);
-  serviceEnd.setHours(23, 59, 59, 999);
+  const serviceStart = getWitDateParts(serviceStartDate).startOfDayUtc;
+  const serviceEnd = getWitDateParts(serviceEndDate).endOfDayUtc;
 
-  const startFormatted = serviceStart.toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' });
-  const endFormatted = serviceEnd.toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' });
+  const startFormatted = serviceStart.toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Asia/Jayapura' });
+  const endFormatted = serviceEnd.toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Asia/Jayapura' });
 
   if (arrivalDate < serviceStart || arrivalDate > serviceEnd) {
     throw new Error(`Waktu kedatangan wajib berada dalam periode sewa hanggar yang dipilih (${startFormatted} s/d ${endFormatted})`);
@@ -293,7 +303,10 @@ exports.getAllSchedules = async (filters = {}) => {
   } else {
     // Pastikan HANYA jadwal pemakaian fasilitas Bandara Mozes Kilangin (Hanggar & Apron)
     // dan tidak memuat jadwal/pendaratan Mini Airport
-    where.parking_location = { in: ['Hanggar', 'Apron', 'Hanggar Mozes Kilangin', 'Apron Mozes Kilangin'] };
+    where.OR = [
+      { parking_location: { contains: 'Hanggar', mode: 'insensitive' } },
+      { parking_location: { contains: 'Apron', mode: 'insensitive' } }
+    ];
   }
 
   return await prisma.flight_schedules.findMany({
@@ -338,7 +351,7 @@ exports.verifyScheduleByOfficer = async (scheduleId, officerId, data, file) => {
     where: { id: sId },
     data: {
       status,
-      parking_location: schedule.parking_location || 'Hanggar',
+      parking_location: parking_location || schedule.parking_location || 'Hanggar',
       officer_notes: officer_notes || null,
       verified_by_officer_id: Number.parseInt(officerId, 10),
       verified_at: new Date()
@@ -354,7 +367,7 @@ exports.verifyScheduleByOfficer = async (scheduleId, officerId, data, file) => {
 
   // Jika izin masuk disetujui, kirimkan e-Tiket Izin Masuk ke email resmi tenant
   if (status === 'Disetujui') {
-    const tenantEmail = updatedSchedule.tenant?.email || updatedSchedule.tenant?.users?.email;
+    const tenantEmail = updatedSchedule.tenant?.email || updatedSchedule.tenant?.users?.username;
     if (tenantEmail) {
       const pdfAttachment = file ? {
         filename: `Tiket_Izin_Masuk_${updatedSchedule.schedule_number.replace(/\//g, '_')}_${updatedSchedule.registration_number}.pdf`,
@@ -398,7 +411,7 @@ exports.resendEntryPermitTicket = async (scheduleId) => {
     throw new Error('Tiket izin masuk hanya dapat dikirimkan untuk jadwal yang telah disetujui');
   }
 
-  const tenantEmail = schedule.tenant?.email || schedule.tenant?.users?.email;
+  const tenantEmail = schedule.tenant?.email || schedule.tenant?.users?.username;
   if (!tenantEmail) {
     throw new Error('Alamat email resmi tenant tidak ditemukan');
   }
@@ -419,16 +432,19 @@ exports.resendEntryPermitTicket = async (scheduleId) => {
 
 // 5. Ambil Daftar Rencana Kedatangan Hari Ini (Disetujui & Siap Check-In)
 exports.getTodayExpectedArrivals = async () => {
-  const startOfDay = new Date();
-  startOfDay.setHours(0, 0, 0, 0);
-
-  const endOfDay = new Date();
-  endOfDay.setHours(23, 59, 59, 999);
+  const { startOfDayUtc, endOfDayUtc } = getWitDateParts(new Date());
 
   return await prisma.flight_schedules.findMany({
     where: {
       status: 'Disetujui',
-      parking_location: { in: ['Hanggar', 'Apron', 'Hanggar Mozes Kilangin', 'Apron Mozes Kilangin'] }
+      estimated_arrival: {
+        gte: startOfDayUtc,
+        lte: endOfDayUtc
+      },
+      OR: [
+        { parking_location: { contains: 'Hanggar', mode: 'insensitive' } },
+        { parking_location: { contains: 'Apron', mode: 'insensitive' } }
+      ]
     },
     include: {
       tenant: {
@@ -457,13 +473,33 @@ exports.checkInFromSchedule = async (scheduleId, officerId, payload = {}) => {
     throw new Error(`Jadwal berstatus "${schedule.status}". Hanya jadwal yang "Disetujui" yang dapat di-check in.`);
   }
 
+  if (schedule.contract && ['Expired', 'Terminated', 'Rejected', 'Ditolak', 'Dibatalkan', 'Selesai'].includes(schedule.contract.status)) {
+    throw new Error(`Kontrak terkait jadwal ini berstatus "${schedule.contract.status}" sehingga tidak dapat di-check in.`);
+  }
+
+  // Cari application_id terkait agar sinkronisasi Opsi A saat checkout dapat berjalan
+  let linkedApplicationId = null;
+  if (schedule.contract_id) {
+    const linkedApp = await prisma.rental_applications.findFirst({
+      where: {
+        contract_id: schedule.contract_id,
+        status: { notIn: ['Ditolak', 'Rejected', 'Batal', 'Dibatalkan', 'Cancelled'] }
+      },
+      orderBy: { id: 'desc' },
+      select: { id: true }
+    });
+    linkedApplicationId = linkedApp?.id || null;
+  }
+
   const result = await prisma.$transaction(async (tx) => {
     // 1. Buat log operasional masuk
     const newLog = await tx.operational_logs.create({
       data: {
         registration_number: schedule.registration_number,
         tenant_id: schedule.tenant_id,
+        asset_id: schedule.contract?.asset_id || null,
         contract_id: schedule.contract_id,
+        application_id: linkedApplicationId,
         schedule_id: schedule.id,
         parking_location: payload.parking_location || schedule.parking_location || 'Hanggar',
         entry_time: new Date(),

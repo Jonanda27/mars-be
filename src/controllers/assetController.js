@@ -1,10 +1,11 @@
 const assetService = require('../services/assetService');
 const { filterAssetsByScope, getAdminScope, classifyAsset } = require('../utils/adminScope');
+const { normalizeRole } = require('../middlewares/authMiddleware');
 
 exports.getAssets = async (req, res, next) => {
   try {
     let airportId = null;
-    const role = (req.user?.role || '').toLowerCase();
+    const role = normalizeRole(req.user?.role);
     if (['admin', 'admin_hanggar', 'admin_apron', 'admin_ruangan'].includes(role)) {
       airportId = req.user.airport_id || 1;
     }

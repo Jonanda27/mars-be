@@ -1,4 +1,12 @@
 const prisma = require('../config/db');
+const {
+  safeJsonParse,
+  isApronLocation,
+  isPaidStatus,
+  isPayungContract,
+  getAircraftEffectiveArea,
+  getWitDateParts
+} = require('../utils/domainHelpers');
 const { 
   filterInvoicesByScope, 
   filterContractsByScope, 
@@ -11,6 +19,8 @@ exports.getAdminDashboardStats = async (user = null) => {
   const now = new Date();
   const currentYear = now.getFullYear();
 
+  const today = getWitDateParts(new Date()).startOfDayUtc;
+
   // 1. FINANSIAL METRICS
   const [
     rawInvoices, 
@@ -21,12 +31,15 @@ exports.getAdminDashboardStats = async (user = null) => {
     pendingSchedulesCount,
     rawActiveOperationalLogs,
     allAircrafts,
-    rawOperationalLogs
+    rawOperationalLogs,
+    activeRentals
   ] = await Promise.all([
     prisma.invoices.findMany({
       include: {
         tenants: true,
-        contracts: true
+        contracts: {
+          include: { assets: true }
+        }
       },
       orderBy: { created_at: 'desc' }
     }),
@@ -48,7 +61,10 @@ exports.getAdminDashboardStats = async (user = null) => {
         },
         contracts: {
           where: { status: { in: ['Aktif', 'Active'] } },
-          include: { tenants: true }
+          include: {
+            tenants: true,
+            rental_applications: true
+          }
         }
       },
       orderBy: { id: 'asc' }
@@ -57,17 +73,30 @@ exports.getAdminDashboardStats = async (user = null) => {
       where: { billing_status: 'Unbilled' }
     }),
     prisma.flight_schedules.count({
-      where: { status: 'Pending' }
+      where: { status: { in: ['Pending', 'Menunggu Verifikasi Petugas'] } }
     }),
     prisma.operational_logs.findMany({
       where: { exit_time: null },
       include: { tenants: true }
     }),
     prisma.aircrafts.findMany({
-      include: { aircraft_types: true }
+      include: {
+        aircraft_types: true,
+        tenants: { select: { id: true, nama_perusahaan: true } }
+      }
     }),
     prisma.operational_logs.findMany({
       orderBy: { entry_time: 'desc' }
+    }),
+    prisma.rental_applications.findMany({
+      where: {
+        asset_id: { not: null },
+        status: { in: ['Aktif', 'Active', 'Approved', 'Disetujui', 'Signed'] },
+        OR: [{ end_date: null }, { end_date: { gte: today } }]
+      },
+      include: {
+        tenants: { select: { id: true, nama_perusahaan: true } }
+      }
     })
   ]);
 
@@ -87,13 +116,19 @@ exports.getAdminDashboardStats = async (user = null) => {
 
   allInvoices.forEach(inv => {
     const amt = Number(inv.amount || 0);
-    const s = (inv.status || '').toLowerCase();
+    const penalty = Number(inv.penalty_amount || 0);
+    const paidAmt = Number(inv.paid_amount || 0);
+    const totalDue = amt + penalty;
+    const s = (inv.status || '').trim().toLowerCase();
 
-    if (s === 'paid' || s === 'lunas') {
-      realisasiPAD += amt;
+    if (isPaidStatus(s)) {
+      realisasiPAD += totalDue;
       paidCount++;
-    } else if (['unpaid', 'overdue', 'pending verification'].includes(s)) {
-      totalPiutang += amt;
+    } else if (s === 'partially paid') {
+      realisasiPAD += paidAmt;
+      totalPiutang += Math.max(0, totalDue - paidAmt);
+    } else if (['unpaid', 'overdue', 'pending verification', 'menunggu verifikasi', 'terbit'].includes(s)) {
+      totalPiutang += totalDue;
       
       const dueDate = inv.due_date ? new Date(inv.due_date) : null;
       if (dueDate && dueDate < now) {
@@ -103,7 +138,7 @@ exports.getAdminDashboardStats = async (user = null) => {
           id: inv.id,
           invoice_number: inv.invoice_number,
           tenant_name: inv.tenants?.nama_perusahaan || 'N/A',
-          amount: amt,
+          amount: totalDue,
           due_date: inv.due_date,
           days_overdue: diffDays,
           status: inv.status
@@ -137,7 +172,7 @@ exports.getAdminDashboardStats = async (user = null) => {
           asset_name: c.assets?.nama_aset || c.jenis_pemanfaatan || 'Hanggar / Ruangan',
           end_date: c.end_date,
           days_remaining: diffDays,
-          is_payung: c.contract_type === 'Payung'
+          is_payung: isPayungContract(c.contract_type)
         });
       }
     }
@@ -211,7 +246,39 @@ exports.getAdminDashboardStats = async (user = null) => {
         });
       });
 
-      // 2. Dari asset.aircrafts (armada yang terdaftar menempati aset, asalkan belum checkout dari log dan tidak aktif di lokasi lain)
+      // 2. Dari permohonan sewa aktif (rental_applications) pada aset ini — sinkron dengan GIS (assetService.js)
+      (activeRentals || []).forEach(app => {
+        if (app.asset_id !== asset.id) return;
+        let spec = app.specific_needs || {};
+        if (typeof spec === 'string') {
+          try { spec = JSON.parse(spec); } catch { spec = {}; }
+        }
+        const ids = [];
+        if (Array.isArray(spec.aircraft_ids)) {
+          spec.aircraft_ids.forEach(idVal => ids.push(Number.parseInt(idVal, 10)));
+        }
+        if (Array.isArray(spec.aircraft_details)) {
+          spec.aircraft_details.forEach(d => {
+            if (d.aircraft_id || d.id) ids.push(Number.parseInt(d.aircraft_id || d.id, 10));
+          });
+        }
+        ids.forEach(acId => {
+          const ac = (allAircrafts || []).find(a => a.id === acId);
+          if (!ac) return;
+          const reg = (ac.registration_number || '').toUpperCase().trim();
+          if (reg && parkedAircraftsMap.has(reg)) return;
+          const acArea = Number(ac.aircraft_types?.luas_efektif_m2 || 200);
+          parkedAircraftsMap.set(reg || `app-${app.id}-${acId}`, {
+            id: `app-${app.id}-${ac.id}`,
+            registration_number: reg || ac.registration_number,
+            aircraft_type: ac.aircraft_types?.jenis_pesawat || ac.aircraft_types?.tipe_pesawat || 'Standar',
+            effective_area: acArea,
+            operator: app.tenants?.nama_perusahaan || ac.tenants?.nama_perusahaan || ac.operator || '-'
+          });
+        });
+      });
+
+      // 3. Dari asset.aircrafts (armada yang terdaftar menempati aset, asalkan belum checkout dari log dan tidak aktif di lokasi lain)
       (asset.aircrafts || []).forEach(ac => {
         const reg = (ac.registration_number || '').toUpperCase().trim();
         if (!reg) return;
@@ -238,9 +305,47 @@ exports.getAdminDashboardStats = async (user = null) => {
       });
 
       const parkedAircrafts = Array.from(parkedAircraftsMap.values());
+      let parkedArea = 0;
       parkedAircrafts.forEach(p => {
-        usedArea += p.effective_area;
+        parkedArea += p.effective_area;
       });
+
+      // Hitung luas teralokasi dari kontrak aktif (sewa area m², daftar pesawat di specific_needs, atau PKS darurat)
+      let contractedArea = 0;
+      (asset.contracts || []).forEach(c => {
+        const fasilitasObj = typeof c.fasilitas === 'string'
+          ? (() => { try { return JSON.parse(c.fasilitas); } catch { return {}; } })()
+          : (c.fasilitas || {});
+
+        if (fasilitasObj && !Array.isArray(fasilitasObj)) {
+          const explicitFasArea = Number(fasilitasObj.requested_area_m2 || fasilitasObj.luas_diminta || fasilitasObj.luas || 0);
+          if (explicitFasArea > 0) {
+            contractedArea += explicitFasArea;
+            return;
+          }
+          if (fasilitasObj.registration_number) {
+            const reg = String(fasilitasObj.registration_number).toUpperCase().trim();
+            const matchedAc = (allAircrafts || []).find(a => (a.registration_number || '').toUpperCase() === reg);
+            contractedArea += Number(matchedAc?.aircraft_types?.luas_efektif_m2 || 200);
+            return;
+          }
+        }
+
+        const apps = Array.isArray(c.rental_applications) ? c.rental_applications : [];
+        apps.forEach(app => {
+          const sn = safeJsonParse(app.specific_needs, {});
+          const explicitAppArea = Number(sn?.requested_area_m2 || sn?.luas_diminta || 0);
+          if (explicitAppArea > 0) {
+            contractedArea += explicitAppArea;
+          } else if (Array.isArray(sn?.aircraft_details) && sn.aircraft_details.length > 0) {
+            sn.aircraft_details.forEach(d => {
+              contractedArea += (getAircraftEffectiveArea(d) || 200);
+            });
+          }
+        });
+      });
+
+      usedArea = Math.max(parkedArea, contractedArea);
 
       const remainingArea = Math.max(0, totalLuas - usedArea);
       totalAreaUsed += Math.min(totalLuas, usedArea);
@@ -328,21 +433,23 @@ exports.getAdminDashboardStats = async (user = null) => {
   };
 };
 
-exports.getDinasDashboardStats = async () => {
+exports.getDinasDashboardStats = async (user = null) => {
   const now = new Date();
 
   const [
-    allInvoices,
+    rawInvoices,
     allTenants,
-    allContracts,
-    allApplications,
-    allWarnings,
+    rawContracts,
+    rawApplications,
+    rawWarnings,
     unbilledLogsCount
   ] = await Promise.all([
     prisma.invoices.findMany({
       include: {
         tenants: true,
-        contracts: true
+        contracts: {
+          include: { assets: true }
+        }
       },
       orderBy: { created_at: 'desc' }
     }),
@@ -375,6 +482,12 @@ exports.getDinasDashboardStats = async () => {
     })
   ]);
 
+  const allInvoices = user ? filterInvoicesByScope(rawInvoices, user) : rawInvoices;
+  const allContracts = user ? filterContractsByScope(rawContracts, user) : rawContracts;
+  const allApplications = user ? filterApplicationsByScope(rawApplications, user) : rawApplications;
+  const allowedInvIds = new Set(allInvoices.map(i => i.id));
+  const allWarnings = user ? rawWarnings.filter(w => !w.invoice_id || allowedInvIds.has(w.invoice_id)) : rawWarnings;
+
   // Financial calculations
   let realisasiPAD = 0;
   let totalPiutang = 0;
@@ -401,22 +514,32 @@ exports.getDinasDashboardStats = async () => {
                     invType.includes('apron') ||
                     invNum.includes('APRN') ||
                     invNum.includes('APN') ||
-                    assetJenis === 'apron' ||
+                    isApronLocation(assetJenis) ||
                     (assetNama.includes('apron') && !assetNama.includes('hanggar'));
 
     const isHanggar = !isApron && ((inv.service_category || '').toUpperCase() === 'HANGGAR' || (inv.account_code || '').includes('4.1.2.02.02') || invType.includes('hanggar') || invNum.includes('HGR'));
     const isRuang = (inv.service_category || '').toUpperCase() === 'RUANGAN' || (inv.account_code || '').includes('4.1.2.02.01') || invType.includes('ruang');
-    const isDenda = (inv.service_category || '').toUpperCase() === 'DENDA' || (inv.account_code || '').includes('4.1.4.01.01');
+    const isDenda = (inv.service_category || '').toUpperCase() === 'DENDA' || (inv.account_code || '').includes('4.1.4.01.01') || invType.includes('denda') || invNum.includes('DND');
 
-    if (s === 'paid' || s === 'lunas') {
+    const paidAmt = Number(inv.paid_amount || 0);
+
+    if (isPaidStatus(s)) {
       realisasiPAD += (amt + penalty);
       paidCount++;
-      if (isApron) realisasiApron += amt;
-      else if (isHanggar) realisasiHanggar += amt;
-      else if (isRuang) realisasiRuangan += amt;
-      else realisasiHanggar += amt;
+      if (isDenda) {
+        realisasiDenda += amt;
+      } else if (isApron) {
+        realisasiApron += amt;
+      } else if (isRuang) {
+        realisasiRuangan += amt;
+      } else if (isHanggar) {
+        realisasiHanggar += amt;
+      }
       realisasiDenda += penalty;
-    } else if (['unpaid', 'overdue', 'pending verification'].includes(s)) {
+    } else if (s === 'partially paid') {
+      realisasiPAD += paidAmt;
+      totalPiutang += Math.max(0, (amt + penalty) - paidAmt);
+    } else if (['unpaid', 'overdue', 'pending verification', 'menunggu verifikasi', 'terbit'].includes(s)) {
       totalPiutang += (amt + penalty);
       const dueDate = inv.due_date ? new Date(inv.due_date) : null;
       if (dueDate && dueDate < now) {
@@ -451,7 +574,10 @@ exports.getDinasDashboardStats = async () => {
   const achievementPercent = targetPAD > 0 ? (realisasiPAD / targetPAD) * 100 : 0;
 
   // Applications
-  const pendingApplications = allApplications.filter(a => ['pending', 'submitted', 'under review'].includes((a.status || '').toLowerCase())).length;
+  const pendingApplications = allApplications.filter(a => {
+    const st = (a.status || '').toLowerCase();
+    return ['pending', 'submitted', 'under review'].includes(st) || st.includes('menunggu');
+  }).length;
 
   // Tenants
   const pendingTenants = allTenants.filter(t => (t.status_verifikasi || '').toLowerCase() === 'pending').length;
@@ -462,7 +588,9 @@ exports.getDinasDashboardStats = async () => {
   const pendingKadisContracts = allContracts.filter(c => (c.status || '').toLowerCase() === 'menunggu pengesahan kadis').length;
 
   // Payments pending verification
-  const pendingPaymentReceipts = allInvoices.filter(i => (i.status || '').toLowerCase() === 'pending verification').length;
+  const pendingPaymentReceipts = allInvoices.filter(i =>
+    ['pending verification', 'menunggu verifikasi'].includes((i.status || '').trim().toLowerCase())
+  ).length;
 
   return {
     kpi: {

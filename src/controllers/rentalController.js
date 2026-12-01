@@ -312,7 +312,7 @@ exports.getApplicationById = async (req, res, next) => {
 exports.updateApplicationStatus = async (req, res, next) => {
   try {
     const { id } = req.params;
-    const { status, asset_id, allocated_stand } = req.body;
+    const { status, asset_id, allocated_stand, location_segments } = req.body;
 
     const existingApp = await rentalService.getApplicationById(id);
     if (!existingApp) {
@@ -374,7 +374,7 @@ exports.updateApplicationStatus = async (req, res, next) => {
       }
     }
 
-    const app = await rentalService.updateApplicationStatus(id, status, asset_id, allocated_stand);
+    const app = await rentalService.updateApplicationStatus(id, status, asset_id, allocated_stand, location_segments);
     
     // Notify the tenant about the status change
     const tenantUserId = await getTenantUserId(app.tenant_id);
@@ -594,9 +594,10 @@ exports.reviewExtension = async (req, res, next) => {
 
     if (tenantUserId) {
       if (isApproved) {
-        const spec = typeof updatedApp.specific_needs === 'string'
-          ? JSON.parse(updatedApp.specific_needs)
-          : (updatedApp.specific_needs || {});
+        let spec = updatedApp.specific_needs || {};
+        if (typeof spec === 'string') {
+          try { spec = JSON.parse(spec); } catch { spec = {}; }
+        }
         const targetName = spec.extension_request?.allocated_asset_name || updatedApp.assets?.nama_aset || 'Fasilitas Bandara';
         const isRelocated = spec.extension_request?.is_relocated;
 

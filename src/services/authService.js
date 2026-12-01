@@ -123,7 +123,7 @@ exports.loginUser = async (username, password) => {
 
   const tenantData = user.tenants && user.tenants.length > 0 ? user.tenants[0] : null;
 
-  const payload = {
+  const jwtPayload = {
     id: user.id,
     username: user.username,
     role: user.role,
@@ -136,7 +136,6 @@ exports.loginUser = async (username, password) => {
     nip: user.nip || null,
     jabatan: user.jabatan || null,
     pangkat: user.pangkat || null,
-    signature_url: user.signature_url || null,
     tenant_id: tenantData ? tenantData.id : null,
     tenant_id_str: tenantData ? tenantData.tenant_id_str : null,
     nama_perusahaan: tenantData ? tenantData.nama_perusahaan : null,
@@ -144,9 +143,16 @@ exports.loginUser = async (username, password) => {
     status_verifikasi: tenantData ? tenantData.status_verifikasi : null
   };
 
-  const token = jwt.sign(payload, JWT_SECRET, { expiresIn: '1d' });
+  // Jangan masukkan signature_url (base64 besar) ke dalam JWT agar header Authorization tidak melebihi batas 16KB (HTTP 431)
+  const token = jwt.sign(jwtPayload, JWT_SECRET, { expiresIn: '1d' });
 
-  return { token, user: payload };
+  return {
+    token,
+    user: {
+      ...jwtPayload,
+      signature_url: user.signature_url || null
+    }
+  };
 };
 
 exports.getUserProfile = async (userId) => {
@@ -215,7 +221,7 @@ exports.getOfficialProfiles = async () => {
   const users = await prisma.users.findMany({
     where: {
       role: {
-        in: ['kepala dinas', 'kadis', 'admin', 'dinas']
+        in: ['kepala dinas', 'kadis', 'admin', 'dinas', 'bendahara_penerima', 'bendahara']
       }
     },
     select: {
@@ -244,9 +250,12 @@ exports.getOfficialProfiles = async () => {
     };
   };
 
+  const bendaharaProfile = pickBest(['bendahara_penerima', 'bendahara']);
+  const dinasProfile = pickBest(['dinas']);
+
   return {
     kepala_dinas: pickBest(['kepala dinas', 'kadis']),
     kepala_upbu: pickBest(['admin']),
-    bendahara_dinas: pickBest(['dinas'])
+    bendahara_dinas: (bendaharaProfile && bendaharaProfile.nama_lengkap) ? bendaharaProfile : (dinasProfile || bendaharaProfile)
   };
 };

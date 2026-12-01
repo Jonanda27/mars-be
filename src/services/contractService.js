@@ -26,11 +26,6 @@ exports.getContractById = async (id) => {
     }
   });
   if (!contract) throw new Error('Contract not found');
-  if (['Terminated', 'Dibatalkan', 'Selesai', 'Rejected', 'Ditolak'].includes(contract.status)) {
-    const err = new Error(`Kontrak berstatus ${contract.status} tidak dapat disahkan oleh Kepala Dinas`);
-    err.statusCode = 400;
-    throw err;
-  }
   return contract;
 };
 
@@ -133,7 +128,7 @@ exports.updateContractStatusByTenant = async (id, tenantId, status, tenant_signa
 exports.extendContract = async (id, tenantId, newEndDate) => {
   const contract = await this.getContractByIdAndTenant(id, tenantId);
   
-  if (contract.status !== 'Expiring' && contract.status !== 'Active') {
+  if (!['Expiring', 'Active', 'Aktif'].includes(contract.status)) {
     throw new Error('Only Active or Expiring contracts can be extended');
   }
 
@@ -152,10 +147,10 @@ exports.extendContract = async (id, tenantId, newEndDate) => {
   }
 
   // Preserve specific needs from original application if available
-  let specificNeeds = null;
-  if (contract.rental_applications?.specific_needs) {
-    specificNeeds = contract.rental_applications.specific_needs;
-  }
+  const originalApp = Array.isArray(contract.rental_applications)
+    ? contract.rental_applications[0]
+    : contract.rental_applications;
+  const specificNeeds = originalApp?.specific_needs || null;
 
   const newApplication = await prisma.rental_applications.create({
     data: {
@@ -180,7 +175,7 @@ exports.terminateContract = async (id) => {
 
   if (!contract) throw new Error('Contract not found');
   if (['Terminated', 'Dibatalkan', 'Selesai', 'Rejected', 'Ditolak'].includes(contract.status)) {
-    const err = new Error(`Kontrak berstatus ${contract.status} tidak dapat disahkan oleh Kepala Dinas`);
+    const err = new Error(`Kontrak berstatus ${contract.status} tidak dapat diakhiri ulang`);
     err.statusCode = 400;
     throw err;
   }
@@ -191,13 +186,15 @@ exports.terminateContract = async (id) => {
     data: { status: 'Terminated' }
   });
 
+  const terminalContractStatuses = ['Expired', 'Terminated', 'Rejected', 'Ditolak', 'Dibatalkan', 'Selesai'];
+
   // Guard clause: Check if any other non-expired contract uses this asset
   if (contract.asset_id) {
     const otherActiveContracts = await prisma.contracts.count({
       where: {
         asset_id: contract.asset_id,
         id: { not: contract.id },
-        status: { notIn: ['Expired', 'Terminated', 'Rejected'] }
+        status: { notIn: terminalContractStatuses }
       }
     });
 
@@ -215,20 +212,54 @@ exports.terminateContract = async (id) => {
         asset_id: contract.asset_id,
         tenant_id: contract.tenant_id,
         id: { not: contract.id },
-        status: { notIn: ['Expired', 'Terminated', 'Rejected'] }
+        status: { notIn: terminalContractStatuses }
       }
     });
 
     if (sameTenantOtherContracts === 0) {
       // Release tied aircraft for this tenant
       await prisma.aircrafts.updateMany({
-        where: { 
+        where: {
           asset_id: contract.asset_id,
           tenant_id: contract.tenant_id
         },
-        data: { 
+        data: {
           asset_id: null,
-          status: 'Active' 
+          status: 'Active'
+        }
+      });
+    }
+  }
+
+  // Sinkronisasi rental_applications & armada yang terhubung (termasuk Kontrak Payung dengan asset_id = null)
+  const linkedApps = await prisma.rental_applications.findMany({
+    where: {
+      contract_id: contract.id,
+      status: { notIn: ['Selesai', 'Expired', 'Ditolak', 'Rejected', 'Batal', 'Dibatalkan', 'Cancelled'] }
+    },
+    select: { id: true, specific_needs: true }
+  });
+
+  if (linkedApps.length > 0) {
+    await prisma.rental_applications.updateMany({
+      where: { id: { in: linkedApps.map((a) => a.id) } },
+      data: { status: 'Dibatalkan' }
+    });
+
+    const linkedAircraftIds = linkedApps
+      .flatMap((a) => (Array.isArray(a.specific_needs?.aircraft_ids) ? a.specific_needs.aircraft_ids : []))
+      .map((aid) => Number.parseInt(aid, 10))
+      .filter(Number.isFinite);
+
+    if (linkedAircraftIds.length > 0) {
+      await prisma.aircrafts.updateMany({
+        where: {
+          id: { in: linkedAircraftIds },
+          tenant_id: contract.tenant_id
+        },
+        data: {
+          asset_id: null,
+          status: 'Active'
         }
       });
     }
@@ -264,7 +295,7 @@ exports.uploadSignature = async (id, tenantId, fileUrl) => {
   return updatedContract;
 };
 
-exports.approveContractByKadis = async (id, kadisName = 'Kepala Dinas') => {
+exports.approveContractByKadis = async (id, kadisName = 'Kepala Dinas', kadisSignedDocUrl = null) => {
   const contractId = Number.parseInt(id, 10);
   const contract = await prisma.contracts.findUnique({ 
     where: { id: contractId },
@@ -278,13 +309,18 @@ exports.approveContractByKadis = async (id, kadisName = 'Kepala Dinas') => {
   }
 
   const updatedContract = await prisma.$transaction(async (tx) => {
-    // 1. Update contract status to Aktif and record Kadis signature timestamp / name
+    // 1. Update contract status to Aktif and record Kadis signature timestamp / name (+ final wet-signed PDF if uploaded)
+    const updatePayload = {
+      status: 'Aktif',
+      admin_signature: `Disahkan oleh ${kadisName} pada ${new Date().toLocaleString('id-ID', { timeZone: 'Asia/Jayapura' })} WIT`
+    };
+    if (kadisSignedDocUrl) {
+      updatePayload.signed_document_url = kadisSignedDocUrl;
+    }
+
     const updated = await tx.contracts.update({
       where: { id: contractId },
-      data: {
-        status: 'Aktif',
-        admin_signature: `Disahkan oleh ${kadisName} pada ${new Date().toLocaleString('id-ID')}`
-      }
+      data: updatePayload
     });
 
     // 2. Also update the linked rental_application status
@@ -359,7 +395,7 @@ exports.rejectContractByKadis = async (id, reason = 'Dokumen PKS belum lengkap a
       where: { id: contractId },
       data: {
         status: 'Perlu Revisi',
-        admin_signature: `Catatan Revisi: ${reason} (${new Date().toLocaleString('id-ID')})`
+        admin_signature: `Catatan Revisi: ${reason} (${new Date().toLocaleString('id-ID', { timeZone: 'Asia/Jayapura' })} WIT)`
       }
     });
 
@@ -424,9 +460,9 @@ exports.createEmergencyContract = async (data, officerUser) => {
   }
 
   // 2. Resolve Asset ID and Location (Default Apron jika belum ditentukan)
-  const isHanggar = estimated_location && estimated_location.toLowerCase() === 'hanggar';
+  const isHanggar = Boolean(estimated_location && estimated_location.toLowerCase().includes('hanggar'));
   const asset = await prisma.assets.findFirst({
-    where: { jenis_aset: isHanggar ? 'Hanggar' : 'Apron' }
+    where: { jenis_aset: { contains: isHanggar ? 'Hanggar' : 'Apron', mode: 'insensitive' } }
   });
   const assetId = asset ? asset.id : (isHanggar ? 1 : 2);
 

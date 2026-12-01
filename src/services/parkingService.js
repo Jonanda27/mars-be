@@ -1,4 +1,5 @@
 const prisma = require('../config/db');
+const { getWitDateParts } = require('../utils/domainHelpers');
 
 /**
  * Service Logika Akuntansi & Logistik Parkir Manual (Fase 1)
@@ -396,9 +397,7 @@ const getHandoverHistory = async (user, filters = {}) => {
       whereClause.dispatch_time.gte = new Date(filters.start_date);
     }
     if (filters.end_date) {
-      const end = new Date(filters.end_date);
-      end.setHours(23, 59, 59, 999);
-      whereClause.dispatch_time.lte = end;
+      whereClause.dispatch_time.lte = getWitDateParts(filters.end_date).endOfDayUtc;
     }
   }
 
@@ -429,9 +428,7 @@ const getReconciliationReport = async (user, filters = {}) => {
       whereClause.settle_time.gte = new Date(filters.start_date);
     }
     if (filters.end_date) {
-      const end = new Date(filters.end_date);
-      end.setHours(23, 59, 59, 999);
-      whereClause.settle_time.lte = end;
+      whereClause.settle_time.lte = getWitDateParts(filters.end_date).endOfDayUtc;
     }
   }
 

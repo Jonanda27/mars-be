@@ -1,48 +1,85 @@
 const cron = require('node-cron');
 const prisma = require('../config/db');
 
+const TERMINAL_CONTRACT_STATUSES = ['Expired', 'Terminated', 'Rejected', 'Ditolak', 'Dibatalkan', 'Selesai'];
+const TERMINAL_APPLICATION_STATUSES = ['Selesai', 'Expired', 'Ditolak', 'Rejected', 'Batal', 'Dibatalkan', 'Cancelled'];
+
 const releaseContractAssetAndAircraft = async (contract) => {
-  if (!contract.asset_id) return;
-
-  // Guard clause: Check if any other non-expired contract uses this asset
-  const otherActiveContracts = await prisma.contracts.count({
-    where: {
-      asset_id: contract.asset_id,
-      id: { not: contract.id },
-      status: { notIn: ['Expired', 'Terminated', 'Rejected'] }
-    }
-  });
-
-  if (otherActiveContracts === 0) {
-    // Release the asset back to Available
-    await prisma.assets.update({
-      where: { id: contract.asset_id },
-      data: { status: 'Available' }
-    });
-  }
-
-  // Guard clause for aircraft: Check if THIS tenant has another active contract for this asset
-  const sameTenantOtherContracts = await prisma.contracts.count({
-    where: {
-      asset_id: contract.asset_id,
-      tenant_id: contract.tenant_id,
-      id: { not: contract.id },
-      status: { notIn: ['Expired', 'Terminated', 'Rejected'] }
-    }
-  });
-
-  if (sameTenantOtherContracts === 0) {
-    // Release tied aircraft for this tenant
-    await prisma.aircrafts.updateMany({
-      where: { 
+  if (contract.asset_id) {
+    // Guard clause: Check if any other non-expired contract uses this asset
+    const otherActiveContracts = await prisma.contracts.count({
+      where: {
         asset_id: contract.asset_id,
-        tenant_id: contract.tenant_id
-      },
-      data: { 
-        asset_id: null,
-        status: 'Active' 
+        id: { not: contract.id },
+        status: { notIn: TERMINAL_CONTRACT_STATUSES }
       }
     });
+
+    if (otherActiveContracts === 0) {
+      // Release the asset back to Available
+      await prisma.assets.update({
+        where: { id: contract.asset_id },
+        data: { status: 'Available' }
+      });
+    }
+
+    // Guard clause for aircraft: Check if THIS tenant has another active contract for this asset
+    const sameTenantOtherContracts = await prisma.contracts.count({
+      where: {
+        asset_id: contract.asset_id,
+        tenant_id: contract.tenant_id,
+        id: { not: contract.id },
+        status: { notIn: TERMINAL_CONTRACT_STATUSES }
+      }
+    });
+
+    if (sameTenantOtherContracts === 0) {
+      // Release tied aircraft for this tenant
+      await prisma.aircrafts.updateMany({
+        where: {
+          asset_id: contract.asset_id,
+          tenant_id: contract.tenant_id
+        },
+        data: {
+          asset_id: null,
+          status: 'Active'
+        }
+      });
+    }
+  }
+
+  // Sinkronisasi rental_applications & armada yang terhubung (termasuk Kontrak Payung dengan asset_id = null)
+  const linkedApps = await prisma.rental_applications.findMany({
+    where: {
+      contract_id: contract.id,
+      status: { notIn: TERMINAL_APPLICATION_STATUSES }
+    },
+    select: { id: true, specific_needs: true }
+  });
+
+  if (linkedApps.length > 0) {
+    await prisma.rental_applications.updateMany({
+      where: { id: { in: linkedApps.map((a) => a.id) } },
+      data: { status: 'Expired' }
+    });
+
+    const linkedAircraftIds = linkedApps
+      .flatMap((a) => (Array.isArray(a.specific_needs?.aircraft_ids) ? a.specific_needs.aircraft_ids : []))
+      .map((aid) => Number.parseInt(aid, 10))
+      .filter(Number.isFinite);
+
+    if (linkedAircraftIds.length > 0) {
+      await prisma.aircrafts.updateMany({
+        where: {
+          id: { in: linkedAircraftIds },
+          tenant_id: contract.tenant_id
+        },
+        data: {
+          asset_id: null,
+          status: 'Active'
+        }
+      });
+    }
   }
 };
 
@@ -53,9 +90,10 @@ const calculateExpirationThreshold = (totalDurationDays) => {
   return 1;
 };
 
+const { getWitDateParts } = require('../utils/domainHelpers');
+
 const processContractExpiration = async (contract, today) => {
-  const endDate = new Date(contract.end_date);
-  endDate.setHours(0, 0, 0, 0);
+  const endDate = getWitDateParts(contract.end_date).startOfDayUtc;
 
   // Check if it's already expired
   if (endDate < today) {
@@ -72,8 +110,7 @@ const processContractExpiration = async (contract, today) => {
 
   // Check dynamic expiration threshold based on total lease duration
   if (contract.start_date) {
-    const startDate = new Date(contract.start_date);
-    startDate.setHours(0, 0, 0, 0);
+    const startDate = getWitDateParts(contract.start_date).startOfDayUtc;
 
     const totalDurationMs = endDate.getTime() - startDate.getTime();
     const totalDurationDays = Math.ceil(totalDurationMs / (1000 * 60 * 60 * 24));
@@ -165,10 +202,12 @@ const processInvoiceWarning = async (invoice, overdueDays) => {
         }
       });
 
-      await prisma.invoices.update({
-        where: { id: invoice.id },
-        data: { status: 'Overdue' }
-      });
+      if (invoice.status !== 'Partially Paid') {
+        await prisma.invoices.update({
+          where: { id: invoice.id },
+          data: { status: 'Overdue' }
+        });
+      }
 
       return 'Surat Teguran';
     }
@@ -205,13 +244,12 @@ const processInvoiceWarning = async (invoice, overdueDays) => {
 const checkContractExpirations = async () => {
   console.log('--- CRON JOB: Checking contract expirations ---');
   try {
-    const today = new Date();
-    today.setHours(0, 0, 0, 0); // Start of day
+    const today = getWitDateParts(new Date()).startOfDayUtc; // Start of day WIT
 
-    // Get all contracts that are currently Active or Expiring
+    // Get all contracts that are currently Aktif, Active, or Expiring
     const activeContracts = await prisma.contracts.findMany({
       where: {
-        status: { in: ['Active', 'Expiring'] },
+        status: { in: ['Aktif', 'Active', 'Expiring'] },
         end_date: { not: null }
       }
     });
@@ -234,8 +272,7 @@ const checkContractExpirations = async () => {
 const checkArrearsAndGenerateWarnings = async () => {
   console.log('--- CRON JOB: Checking arrears and generating statutory Perbup 25/2024 notices ---');
   try {
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
+    const today = getWitDateParts(new Date()).startOfDayUtc;
 
     const unpaidInvoices = await prisma.invoices.findMany({
       where: { status: { in: ['Unpaid', 'Overdue', 'Partially Paid'] }, due_date: { not: null } },
@@ -247,8 +284,7 @@ const checkArrearsAndGenerateWarnings = async () => {
     let strdCount = 0;
 
     for (const invoice of unpaidInvoices) {
-      const dueDate = new Date(invoice.due_date);
-      dueDate.setHours(0, 0, 0, 0);
+      const dueDate = getWitDateParts(invoice.due_date).startOfDayUtc;
 
       // overdueDays:
       // > 0 jika sudah lewat jatuh tempo

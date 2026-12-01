@@ -189,7 +189,8 @@ exports.notifyRole = async (roles, title, message, type = 'INFO', link_url = nul
 exports.getNotifications = async (req, res) => {
   try {
     const userId = Number(req.user.id);
-    const limit = Number.parseInt(req.query.limit, 10) || 50;
+    const parsedLimit = Number.parseInt(req.query.limit, 10);
+    const limit = (!Number.isNaN(parsedLimit) && parsedLimit > 0) ? Math.min(parsedLimit, 200) : 50;
 
     const notifications = await prisma.notifications.findMany({
       where: { user_id: userId },
@@ -212,6 +213,9 @@ exports.markAsRead = async (req, res) => {
   try {
     const userId = Number(req.user.id);
     const notificationId = Number.parseInt(req.params.id, 10);
+    if (Number.isNaN(notificationId)) {
+      return res.status(400).json({ success: false, message: 'ID notifikasi tidak valid' });
+    }
 
     const notification = await prisma.notifications.updateMany({
       where: {
