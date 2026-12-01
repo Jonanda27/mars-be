@@ -62,6 +62,24 @@ const getWitDateParts = (dateInput = new Date()) => {
   return { year, month, day, hour, minute, dateKey, startOfDayUtc, endOfDayUtc };
 };
 
+/**
+ * Parse a date/datetime input treating timezone-naive strings as WIT (UTC+9).
+ */
+const parseWitDateTime = (val) => {
+  if (!val) return null;
+  if (val instanceof Date) return val;
+  const str = String(val).trim();
+  if (!str) return null;
+  const hasTz = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(str);
+  if (/^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2})?)?$/.test(str) && !hasTz) {
+    const normalized = str.includes('T') || str.includes(' ')
+      ? str.replace(' ', 'T')
+      : `${str}T00:00:00`;
+    return new Date(`${normalized}+09:00`);
+  }
+  return new Date(str);
+};
+
 module.exports = {
   safeJsonParse,
   isApronLocation,
@@ -73,5 +91,6 @@ module.exports = {
   isPayungContract,
   isMiniAirportType,
   getAircraftEffectiveArea,
-  getWitDateParts
+  getWitDateParts,
+  parseWitDateTime
 };

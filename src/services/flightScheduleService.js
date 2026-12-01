@@ -1,6 +1,6 @@
 const prisma = require('../config/db');
 const emailService = require('./emailService');
-const { safeJsonParse, getWitDateParts } = require('../utils/domainHelpers');
+const { safeJsonParse, getWitDateParts, parseWitDateTime } = require('../utils/domainHelpers');
 
 // Helper: Generate Schedule Number: SCH/YYYY/MM/XXXX (WIT)
 const generateScheduleNumber = async () => {
@@ -153,8 +153,8 @@ exports.createSchedule = async (tenantId, payload, fileUrl) => {
   }
 
   // 3. Periode Layanan Sewa Hanggar (Murni dari Tanggal yang Dipilih saat Step Pilih Layanan Permohonan Sewa, BUKAN Masa Kontrak Payung 1 Tahun)
-  const arrivalDate = new Date(payload.estimated_arrival);
-  if (isNaN(arrivalDate.getTime())) {
+  const arrivalDate = parseWitDateTime(payload.estimated_arrival);
+  if (!arrivalDate || isNaN(arrivalDate.getTime())) {
     throw new Error('Format tanggal dan jam estimasi kedatangan tidak valid');
   }
 
@@ -226,7 +226,7 @@ exports.createSchedule = async (tenantId, payload, fileUrl) => {
     throw new Error(`Waktu kedatangan wajib berada dalam periode sewa hanggar yang dipilih (${startFormatted} s/d ${endFormatted})`);
   }
 
-  let departureDate = payload.estimated_departure ? new Date(payload.estimated_departure) : null;
+  let departureDate = payload.estimated_departure ? parseWitDateTime(payload.estimated_departure) : null;
   let estimatedNights = 1;
 
   if (departureDate && !isNaN(departureDate.getTime())) {
@@ -430,17 +430,11 @@ exports.resendEntryPermitTicket = async (scheduleId) => {
   return { success: true, email: tenantEmail, message: `Tiket izin masuk berhasil dikirim ke ${tenantEmail}` };
 };
 
-// 5. Ambil Daftar Rencana Kedatangan Hari Ini (Disetujui & Siap Check-In)
+// 5. Ambil Daftar Rencana Kedatangan (Disetujui & Siap Check-In)
 exports.getTodayExpectedArrivals = async () => {
-  const { startOfDayUtc, endOfDayUtc } = getWitDateParts(new Date());
-
   return await prisma.flight_schedules.findMany({
     where: {
       status: 'Disetujui',
-      estimated_arrival: {
-        gte: startOfDayUtc,
-        lte: endOfDayUtc
-      },
       OR: [
         { parking_location: { contains: 'Hanggar', mode: 'insensitive' } },
         { parking_location: { contains: 'Apron', mode: 'insensitive' } }
