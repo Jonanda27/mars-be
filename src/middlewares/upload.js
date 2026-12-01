@@ -18,7 +18,9 @@ const SUB_FOLDER_MAP = {
   profile_picture: 'Profiles',
   log_evidence: 'Logs',
   signature_file: 'Kontrak',
-  official_letter: 'Permohonan'
+  official_letter: 'Permohonan',
+  flight_plan_doc: 'FlightPlans',
+  permit_pdf: 'Tiket'
 };
 
 const determineSubFolder = (file, documentType) => {
@@ -65,6 +67,21 @@ const resolveCompanyName = async (req) => {
       }
     } catch (err) {
       console.error('Failed to fetch invoice tenant name for Cloudinary folder:', err);
+    }
+  }
+  // Cek jika route memiliki parameter schedule id (misal: /api/flight-schedules/:id/verify)
+  const isScheduleRoute = (req.originalUrl || '').includes('/flight-schedules');
+  if (isScheduleRoute && /^\d+$/.test(rawId)) {
+    try {
+      const sch = await prisma.flight_schedules.findUnique({
+        where: { id: Number.parseInt(rawId, 10) },
+        include: { tenant: { select: { nama_perusahaan: true } } }
+      });
+      if (sch?.tenant?.nama_perusahaan) {
+        return sch.tenant.nama_perusahaan;
+      }
+    } catch (err) {
+      console.error('Failed to fetch schedule tenant name for Cloudinary folder:', err);
     }
   }
   // Cek jika route adalah pembayaran darurat via token (/api/invoices/emergency-payment/:token/upload)
@@ -143,7 +160,7 @@ const upload = multer({
   storage: storage,
   fileFilter: fileFilter,
   limits: {
-    fileSize: 5 * 1024 * 1024 // 5MB limit
+    fileSize: 10 * 1024 * 1024 // 10MB limit
   }
 });
 
