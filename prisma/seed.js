@@ -10,8 +10,10 @@ async function main() {
     'seed_aircraft_tariffs.js',
     'seed_users_tenants.js',
     'seed_assets.js',
+    'seed_contracts_2026.js',
     'seed_taxes.js',
-    'seed_parking.js'
+    'seed_parking.js',
+    'seed_news.js'
   ];
 
   for (const script of scripts) {

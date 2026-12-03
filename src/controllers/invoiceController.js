@@ -102,6 +102,14 @@ exports.uploadReceipt = async (req, res, next) => {
       '/admin/tagihan'
     );
 
+    notifyRole(
+      'bendahara_penerima',
+      'Verifikasi Bukti Pembayaran (STS)',
+      `Mitra ${tenantName} telah mengunggah bukti bayar untuk SKRD No. ${invoice.invoice_number}. Silakan verifikasi & terbitkan e-SSRD.`,
+      'WARNING',
+      '/bendahara/pembayaran'
+    );
+
     if (tenantUserId) {
       createNotification(
         tenantUserId,

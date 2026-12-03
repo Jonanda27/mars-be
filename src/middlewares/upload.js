@@ -20,7 +20,8 @@ const SUB_FOLDER_MAP = {
   signature_file: 'Kontrak',
   official_letter: 'Permohonan',
   flight_plan_doc: 'FlightPlans',
-  permit_pdf: 'Tiket'
+  permit_pdf: 'Tiket',
+  news_image: 'Berita'
 };
 
 const determineSubFolder = (file, documentType) => {

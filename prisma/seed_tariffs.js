@@ -4,6 +4,9 @@ const prisma = new PrismaClient();
 async function main() {
   console.log('Seeding Master Tariffs...');
 
+const PERDA_LEGAL_BASIS =
+  'Peraturan Daerah Kabupaten Mimika Nomor 4 Tahun 2023 tentang Pajak Daerah dan Retribusi Daerah';
+
   const tariffsToSeed = [
     {
       kode_tarif: 'TRF-HGR-C208',
@@ -11,7 +14,7 @@ async function main() {
       objek: 'Cessna Caravan C208',
       satuan: 'unit pesawat per malam',
       tarif: 3500000,
-      dasar_hukum: 'Perbup No. 25 Tahun 2024 Lampiran Halaman 18'
+      dasar_hukum: PERDA_LEGAL_BASIS
     },
     {
       kode_tarif: 'TRF-HGR-PAC750',
@@ -19,7 +22,7 @@ async function main() {
       objek: 'PAC 750 XL',
       satuan: 'unit pesawat per malam',
       tarif: 3500000,
-      dasar_hukum: 'Perbup No. 25 Tahun 2024 Lampiran Halaman 18'
+      dasar_hukum: PERDA_LEGAL_BASIS
     },
     {
       kode_tarif: 'TRF-HGR-DHC6',
@@ -27,7 +30,7 @@ async function main() {
       objek: 'DHC-6 Series',
       satuan: 'unit pesawat per malam',
       tarif: 4500000,
-      dasar_hukum: 'Perbup No. 25 Tahun 2024 Lampiran Halaman 18'
+      dasar_hukum: PERDA_LEGAL_BASIS
     },
     {
       kode_tarif: 'TRF-HGR-ATR',
@@ -35,7 +38,7 @@ async function main() {
       objek: 'ATR Series',
       satuan: 'unit pesawat per malam',
       tarif: 6000000,
-      dasar_hukum: 'Perbup No. 25 Tahun 2024 Lampiran Halaman 18'
+      dasar_hukum: PERDA_LEGAL_BASIS
     },
     {
       kode_tarif: 'TRF-HGR-AS350',
@@ -43,7 +46,7 @@ async function main() {
       objek: 'Helicopter AS350 Series',
       satuan: 'unit pesawat per malam',
       tarif: 3500000,
-      dasar_hukum: 'Perbup No. 25 Tahun 2024 Lampiran Halaman 18'
+      dasar_hukum: PERDA_LEGAL_BASIS
     },
     {
       kode_tarif: 'TRF-HGR-BELL407',
@@ -51,7 +54,7 @@ async function main() {
       objek: 'Helicopter Bell 206 - Bell 407 Series',
       satuan: 'unit pesawat per malam',
       tarif: 3500000,
-      dasar_hukum: 'Perbup No. 25 Tahun 2024 Lampiran Halaman 18'
+      dasar_hukum: PERDA_LEGAL_BASIS
     },
     {
       kode_tarif: 'TRF-HGR-BELL412',
@@ -59,7 +62,7 @@ async function main() {
       objek: 'Helicopter Bell 412 - Bell 212',
       satuan: 'unit pesawat per malam',
       tarif: 4500000,
-      dasar_hukum: 'Perbup No. 25 Tahun 2024 Lampiran Halaman 18'
+      dasar_hukum: PERDA_LEGAL_BASIS
     },
     {
       kode_tarif: 'TRF-HGR-KAMOV',
@@ -67,7 +70,7 @@ async function main() {
       objek: 'Helicopter Kamov - MI',
       satuan: 'unit pesawat per malam',
       tarif: 6000000,
-      dasar_hukum: 'Perbup No. 25 Tahun 2024 Lampiran Halaman 18'
+      dasar_hukum: PERDA_LEGAL_BASIS
     },
     {
       kode_tarif: 'TRF-RNG-IN-TA',
@@ -75,7 +78,7 @@ async function main() {
       objek: 'Di Dalam Terminal - Terbuka tanpa AC',
       satuan: 'm2 per bulan',
       tarif: 31000,
-      dasar_hukum: 'Perbup No. 25 Tahun 2024 Lampiran Halaman 19'
+      dasar_hukum: PERDA_LEGAL_BASIS
     },
     {
       kode_tarif: 'TRF-RNG-IN-TA-AC',
@@ -83,7 +86,7 @@ async function main() {
       objek: 'Di Dalam Terminal - Tertutup tanpa AC',
       satuan: 'm2 per bulan',
       tarif: 48000,
-      dasar_hukum: 'Perbup No. 25 Tahun 2024 Lampiran Halaman 19'
+      dasar_hukum: PERDA_LEGAL_BASIS
     },
     {
       kode_tarif: 'TRF-RNG-IN-B-AC',
@@ -91,7 +94,7 @@ async function main() {
       objek: 'Di Dalam Terminal - Terbuka dengan AC',
       satuan: 'm2 per bulan',
       tarif: 65000,
-      dasar_hukum: 'Perbup No. 25 Tahun 2024 Lampiran Halaman 19'
+      dasar_hukum: PERDA_LEGAL_BASIS
     },
     {
       kode_tarif: 'TRF-RNG-IN-T-AC',
@@ -99,21 +102,21 @@ async function main() {
       objek: 'Di Dalam Terminal - Tertutup dengan AC',
       satuan: 'm2 per bulan',
       tarif: 72000,
-      dasar_hukum: 'Perbup No. 25 Tahun 2024 Lampiran Halaman 19'
+      dasar_hukum: PERDA_LEGAL_BASIS
     }
   ];
 
   for (const tariff of tariffsToSeed) {
-    const exists = await prisma.master_tariffs.findUnique({
-      where: { kode_tarif: tariff.kode_tarif }
+    await prisma.master_tariffs.upsert({
+      where: { kode_tarif: tariff.kode_tarif },
+      update: {
+        tarif: tariff.tarif,
+        satuan: tariff.satuan,
+        dasar_hukum: tariff.dasar_hukum
+      },
+      create: tariff
     });
-
-    if (!exists) {
-      await prisma.master_tariffs.create({ data: tariff });
-      console.log(`Created tariff: ${tariff.kode_tarif}`);
-    } else {
-      console.log(`Tariff ${tariff.kode_tarif} already exists.`);
-    }
+    console.log(`Tariff ensured: ${tariff.kode_tarif}`);
   }
 
   console.log('Seeding Master Tariffs finished.');

@@ -22,6 +22,7 @@ const dashboardRoutes = require('./dashboardRoutes');
 const userRoutes = require('./userRoutes');
 const miniAirportLogRoutes = require('./miniAirportLogRoutes');
 const chatRoutes = require('./chatRoutes');
+const newsRoutes = require('./newsRoutes');
 const adsbController = require('../controllers/adsbController');
 const metarController = require('../controllers/metarController');
 
@@ -51,6 +52,7 @@ router.use('/schedules', flightScheduleRoutes);
 router.use('/reports', reportRoutes);
 router.use('/dashboard', dashboardRoutes);
 router.use('/chat', chatRoutes);
+router.use('/news', newsRoutes);
 router.get('/adsb/live', adsbController.getLiveAdsb);
 router.get('/weather/metar', metarController.getLiveMetar);
 router.get('/health', (req, res) => {

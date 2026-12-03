@@ -34,7 +34,12 @@ function getAdminScope(user) {
   const role = typeof user === 'string' ? user : (user?.role || '');
   const r = (role || '').trim().toLowerCase();
 
-  if (['superadmin', 'super admin', 'kepala dinas', 'kadis', 'dinas', 'bendahara_penerima', 'bendahara', 'bapenda'].includes(r)) {
+  if ([
+    'superadmin', 'super admin', 'kepala dinas', 'kadis', 'sekretaris',
+    'kepala_bidang', 'kepala bidang', 'kabid', 'kasi_hanggar', 'kepala seksi', 'pic hanggar',
+    'dinas', 'bendahara_penerima', 'bendahara', 'pembantu_bendahara', 'bapenda',
+    'auditor', 'bpk', 'inspektorat', 'pengawas_rekap'
+  ].includes(r)) {
     return ADMIN_SCOPES.GLOBAL;
   }
   if (r === 'admin_mini_airport' || r === 'adminminiairport' || (typeof user === 'object' && user?.mini_airport_id)) {

@@ -80,7 +80,18 @@ const parseWitDateTime = (val) => {
   return new Date(str);
 };
 
+/**
+ * Official Kas Daerah / Dishub Mimika bank account for retribusi payments.
+ * Centralized single source of truth; env vars allow deployment overrides.
+ */
+const OFFICIAL_BANK_ACCOUNT = Object.freeze({
+  bank_name: process.env.KASDA_BANK_NAME || 'Bank Papua',
+  account_number: process.env.KASDA_ACCOUNT_NUMBER || '1040201222333',
+  account_holder: process.env.KASDA_ACCOUNT_NAME || 'Rekening Penampungan Retribusi DISHUB',
+});
+
 module.exports = {
+  OFFICIAL_BANK_ACCOUNT,
   safeJsonParse,
   isApronLocation,
   isHanggarLocation,

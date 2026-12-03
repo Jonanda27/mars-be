@@ -1,6 +1,6 @@
 const nodemailer = require('nodemailer');
 const dayjs = require('dayjs');
-const { safeJsonParse } = require('../utils/domainHelpers');
+const { safeJsonParse, OFFICIAL_BANK_ACCOUNT } = require('../utils/domainHelpers');
 
 const formatWitDate = (dateInput) => {
   if (!dateInput) return '-';
@@ -280,9 +280,9 @@ exports.sendEmergencyInvoiceEmail = async ({ to, invoice, log, contract, payment
           <div style="background-color: #f0fdf4; border-left: 4px solid #16a34a; padding: 14px; margin: 18px 0; border-radius: 4px;">
             <p style="margin: 0 0 4px 0; font-size: 13px; font-weight: bold; color: #15803d;">Rekening Resmi Kas Daerah / Dishub Kab. Mimika:</p>
             <p style="margin: 0; font-size: 12px; line-height: 1.6; color: #166534;">
-              Bank: <strong>Bank BPD Papua (Bank Papua)</strong><br />
-              Nomor Rekening: <strong>100-01-02-00045-8</strong><br />
-              Atas Nama: <strong>Bendahara Penerimaan Dishub Kab. Mimika</strong>
+              Bank: <strong>${OFFICIAL_BANK_ACCOUNT.bank_name}</strong><br />
+              Nomor Rekening: <strong>${OFFICIAL_BANK_ACCOUNT.account_number}</strong><br />
+              Atas Nama: <strong>${OFFICIAL_BANK_ACCOUNT.account_holder}</strong>
             </p>
           </div>
 
@@ -416,7 +416,7 @@ exports.sendWarningLetterEmail = async ({ to, tenant, warning, invoice, pdfAttac
         </tr>
         <tr>
           <td style="font-weight: bold; border: 1px solid #000000;">Rekening Penyetoran Kasda</td>
-          <td style="border: 1px solid #000000;">Bank Papua Cabang Timika &bull; No. Rek: 100-01-02-00045-8 (Kas Umum Daerah Kab. Mimika)</td>
+          <td style="border: 1px solid #000000;">${OFFICIAL_BANK_ACCOUNT.bank_name} &bull; No. Rek: ${OFFICIAL_BANK_ACCOUNT.account_number} (${OFFICIAL_BANK_ACCOUNT.account_holder})</td>
         </tr>
       </table>
 

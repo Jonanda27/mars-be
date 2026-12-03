@@ -43,8 +43,16 @@ const normalizeRole = (r) => {
   if (lower === 'petugas lapangan' || lower === 'warden') return 'petugas';
   if (lower === 'super admin') return 'superadmin';
   if (lower === 'kadis') return 'kepala dinas';
+  if (lower === 'sekretaris') return 'sekretaris';
+  if (lower === 'kepala bidang' || lower === 'kabid' || lower === 'kepala_bidang') return 'kepala_bidang';
+  if (lower === 'kepala seksi' || lower === 'kasi' || lower === 'pic hanggar' || lower === 'kasi_hanggar') return 'kasi_hanggar';
+  if (lower === 'pengawas lapangan 4' || lower === 'pengawas rekap' || lower === 'pengawas_rekap') return 'pengawas_rekap';
+  if (lower === 'pembantu bendahara' || lower === 'pembantu bendahara penerima' || lower === 'pembantu_bendahara') return 'pembantu_bendahara';
   if (lower === 'bendahara' || lower === 'bendahara penerima' || lower === 'bendahara_penerima') return 'bendahara_penerima';
   if (lower === 'bapenda' || lower.includes('bapenda')) return 'bapenda';
+  if (lower === 'auditor') return 'auditor';
+  if (lower === 'bpk') return 'bpk';
+  if (lower === 'inspektorat') return 'inspektorat';
   if (lower === 'adminhanggar' || lower === 'adminhangar') return 'admin_hanggar';
   if (lower === 'adminapron') return 'admin_apron';
   if (lower === 'adminruangan') return 'admin_ruangan';

@@ -4,7 +4,7 @@ const emailService = require('./emailService');
 const aiVisionService = require('./aiVisionService');
 const { filterInvoicesByScope } = require('../utils/adminScope');
 const { getNextSequenceValue, padSeq } = require('../utils/sequenceGenerator');
-const { getWitDateParts } = require('../utils/domainHelpers');
+const { getWitDateParts, OFFICIAL_BANK_ACCOUNT } = require('../utils/domainHelpers');
 
 const generateNextInvoiceNumber = async (prefix, date = new Date(), txClient = null) => {
   const year = date.getFullYear();
@@ -1483,11 +1483,7 @@ exports.getEmergencyInvoiceByToken = async (token) => {
     tenants: invoice.tenants,
     contracts: invoice.contracts,
     parsed_details: safeDetailItem,
-    bank_account: {
-      bank_name: 'Bank BPD Papua (Bank Papua)',
-      account_number: '100-01-02-00045-8',
-      account_holder: 'Bendahara Penerimaan Dishub Kab. Mimika'
-    }
+    bank_account: { ...OFFICIAL_BANK_ACCOUNT }
   };
 };
 
@@ -1792,11 +1788,11 @@ exports.checkPublicInvoice = async (query) => {
         : `BP-TRX-${ntbDateKey}-${String(target.id).padStart(4, '0')}`)
     : undefined;
 
-  let keterangan = 'Menunggu pembayaran via Virtual Account Bank Papua (Kasda Kab. Mimika).';
+  let keterangan = 'Menunggu pembayaran transfer ke Rekening Bank Papua (Kasda Kab. Mimika).';
   if (isPaid) {
     keterangan = 'Tagihan telah lunas tervalidasi ke Kas Daerah (Kasda) Kab. Mimika.';
   } else if (isEmergency) {
-    keterangan = 'Tagihan pendaratan darurat. Dapat dibayar langsung via QRIS / Virtual Account Kasda.';
+    keterangan = 'Tagihan pendaratan darurat. Dapat dibayar langsung via transfer ke Rekening Bank Papua & unggah bukti setor.';
   }
 
   const skrdNo = target.invoice_number;
