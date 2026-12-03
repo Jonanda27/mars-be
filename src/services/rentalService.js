@@ -417,6 +417,25 @@ exports.uploadPayungSignature = async (id, filePath) => {
   });
 };
 
+const parseSelectedAssetIds = (payload) => {
+  const ids = [];
+  if (Array.isArray(payload.asset_ids)) {
+    for (const rawId of payload.asset_ids) {
+      const parsed = Number.parseInt(rawId, 10);
+      if (Number.isInteger(parsed) && parsed > 0 && !ids.includes(parsed)) {
+        ids.push(parsed);
+      }
+    }
+  }
+  if (payload.asset_id) {
+    const primary = Number.parseInt(payload.asset_id, 10);
+    if (Number.isInteger(primary) && primary > 0 && !ids.includes(primary)) {
+      ids.unshift(primary);
+    }
+  }
+  return ids;
+};
+
 exports.completeDetails = async (id, payload) => {
   const appId = Number.parseInt(id, 10);
   const existingApp = await prisma.rental_applications.findUnique({
@@ -426,6 +445,14 @@ exports.completeDetails = async (id, payload) => {
     }
   });
 
+  const selectedAssetIds = parseSelectedAssetIds(payload);
+  const selectedAssets = selectedAssetIds.length > 0
+    ? await prisma.assets.findMany({
+        where: { id: { in: selectedAssetIds } },
+        include: { master_tariffs: true }
+      })
+    : [];
+
   if (existingApp?.tenants?.jenis_tenant === 'Umum') {
     const reqAppType = (payload.application_type || existingApp.application_type || '').toLowerCase();
     if (reqAppType.includes('hanggar') || reqAppType.includes('apron') || reqAppType.includes('mini')) {
@@ -433,11 +460,7 @@ exports.completeDetails = async (id, payload) => {
       error.statusCode = 403;
       throw error;
     }
-    if (payload.asset_id) {
-      const chosenAsset = await prisma.assets.findUnique({
-        where: { id: Number.parseInt(payload.asset_id, 10) },
-        select: { id: true, jenis_aset: true }
-      });
+    for (const chosenAsset of selectedAssets) {
       const assetKind = (chosenAsset?.jenis_aset || '').toLowerCase();
       if (assetKind.includes('hanggar') || assetKind.includes('apron')) {
         const error = new Error('Akun kategori Perusahaan Umum tidak diperbolehkan memilih aset Hanggar atau Apron.');
@@ -555,7 +578,7 @@ exports.completeDetails = async (id, payload) => {
 
   const updateData = {
     application_type: payload.application_type,
-    asset_id: payload.asset_id ? Number.parseInt(payload.asset_id, 10) : null,
+    asset_id: selectedAssetIds[0] || null,
     specific_needs: payload.specific_needs,
     start_date: payload.start_date ? new Date(payload.start_date) : null,
     end_date: payload.end_date ? new Date(payload.end_date) : null,
@@ -566,15 +589,34 @@ exports.completeDetails = async (id, payload) => {
     updateData.contract_id = contractId;
   }
 
-  // Update the rental application with new details
-  const updatedApp = await prisma.rental_applications.update({
-    where: { id: appId },
-    data: updateData,
-    include: {
-      tenants: true,
-      assets: { include: { master_tariffs: true } },
-      contracts: true
+  // Update the rental application with new details & sync multi-room pivot
+  const updatedApp = await prisma.$transaction(async (tx) => {
+    await tx.rental_application_assets.deleteMany({
+      where: { rental_application_id: appId }
+    });
+    if (selectedAssets.length > 0) {
+      await tx.rental_application_assets.createMany({
+        data: selectedAssets.map((a) => ({
+          rental_application_id: appId,
+          asset_id: a.id,
+          luas: a.luas || null,
+          tarif_satuan: a.master_tariffs ? Number(a.master_tariffs.tarif) : null
+        }))
+      });
     }
+
+    return await tx.rental_applications.update({
+      where: { id: appId },
+      data: updateData,
+      include: {
+        tenants: true,
+        assets: { include: { master_tariffs: true } },
+        rental_application_assets: {
+          include: { assets: { include: { master_tariffs: true } } }
+        },
+        contracts: true
+      }
+    });
   });
 
   return updatedApp;
@@ -669,7 +711,10 @@ exports.approveAndDraftContract = async (id, _user) => {
     where: { id: Number.parseInt(id, 10) },
     include: {
       tenants: true,
-      assets: true
+      assets: { include: { master_tariffs: true } },
+      rental_application_assets: {
+        include: { assets: { include: { master_tariffs: true } } }
+      }
     }
   });
 
@@ -680,18 +725,38 @@ exports.approveAndDraftContract = async (id, _user) => {
   if (application.status === 'Disetujui' || application.contract_id) {
     throw new Error('Application is already approved or has a contract');
   }
-  
+
+  const assetItems = (application.rental_application_assets && application.rental_application_assets.length > 0)
+    ? application.rental_application_assets.map((item) => item.assets).filter(Boolean)
+    : (application.assets ? [application.assets] : []);
+
   // We need asset details to draft the contract
-  if (!application.asset_id || !application.assets) {
+  if (assetItems.length === 0) {
     throw new Error('Asset must be assigned before approval');
   }
 
-  const asset = application.assets;
+  const asset = assetItems[0];
   const tenant = application.tenants;
 
   // Generate draft contract number
   const contractNum = await generateContractNumber(asset.jenis_aset, tenant.nama_perusahaan);
-  const { totalAmount, tarifSatuan } = await calculateContractAmounts(application, asset);
+  let totalAmount = 0;
+  let totalLuas = 0;
+  let tarifSatuan = 0;
+  const contractAssetRows = [];
+
+  for (const itemAsset of assetItems) {
+    const calc = await calculateContractAmounts(application, itemAsset);
+    totalAmount += Number(calc.totalAmount || 0);
+    totalLuas += Number(itemAsset.luas || 0);
+    if (!tarifSatuan && calc.tarifSatuan) tarifSatuan = Number(calc.tarifSatuan);
+    contractAssetRows.push({
+      asset_id: itemAsset.id,
+      luas: itemAsset.luas || null,
+      tarif_satuan: calc.tarifSatuan || null,
+      subtotal: calc.totalAmount || 0
+    });
+  }
 
   // Start transaction to update application and create draft contract
   return await prisma.$transaction(async (tx) => {
@@ -706,11 +771,18 @@ exports.approveAndDraftContract = async (id, _user) => {
         start_date: application.start_date,
         end_date: application.end_date,
         jenis_pemanfaatan: application.purpose,
-        luas: asset.luas,
+        luas: totalLuas || asset.luas,
         tarif_satuan: tarifSatuan,
         periode_pembayaran: 'Sekaligus di Awal',
         total_amount: totalAmount,
       }
+    });
+
+    await tx.contract_assets.createMany({
+      data: contractAssetRows.map((row) => ({
+        contract_id: draftContract.id,
+        ...row
+      }))
     });
 
     // 2. Update Application Status & link contract
@@ -721,9 +793,14 @@ exports.approveAndDraftContract = async (id, _user) => {
         contract_id: draftContract.id
       },
       include: {
-        contracts: true,
+        contracts: {
+          include: {
+            contract_assets: { include: { assets: true } }
+          }
+        },
         tenants: true,
-        assets: true
+        assets: true,
+        rental_application_assets: { include: { assets: true } }
       }
     });
   });
@@ -737,11 +814,17 @@ exports.getApplicationsByTenant = async (tenantId) => {
       assets: {
         include: { master_tariffs: true }
       },
+      rental_application_assets: {
+        include: { assets: { include: { master_tariffs: true } } }
+      },
       contracts: {
         include: {
           tenants: true,
           assets: {
             include: { master_tariffs: true }
+          },
+          contract_assets: {
+            include: { assets: { include: { master_tariffs: true } } }
           },
           invoices: {
             orderBy: { id: 'asc' }
@@ -760,11 +843,17 @@ exports.getAllApplications = async (airportId, miniAirportId) => {
       assets: {
         include: { master_tariffs: true }
       },
+      rental_application_assets: {
+        include: { assets: { include: { master_tariffs: true } } }
+      },
       contracts: {
         include: {
           tenants: true,
           assets: {
             include: { master_tariffs: true }
+          },
+          contract_assets: {
+            include: { assets: { include: { master_tariffs: true } } }
           },
           invoices: {
             orderBy: { id: 'asc' }
@@ -899,32 +988,74 @@ const validateHangarCapacity = async (app, finalAssetId) => {
 };
 
 const createNewRentalContract = async (app, finalAssetId) => {
-  const asset = await prisma.assets.findUnique({
+  const appWithRooms = await prisma.rental_applications.findUnique({
+    where: { id: app.id },
+    include: {
+      rental_application_assets: {
+        include: { assets: { include: { master_tariffs: true } } }
+      }
+    }
+  });
+
+  const primaryAsset = await prisma.assets.findUnique({
     where: { id: finalAssetId },
     include: { master_tariffs: true }
   });
+  const assetItems = (appWithRooms?.rental_application_assets && appWithRooms.rental_application_assets.length > 0)
+    ? appWithRooms.rental_application_assets.map((r) => r.assets).filter(Boolean)
+    : (primaryAsset ? [primaryAsset] : []);
+
   const tenant = await prisma.tenants.findUnique({
     where: { id: app.tenant_id }
   });
 
-  const contractNum = await generateContractNumber(asset?.jenis_aset || 'Ruangan', tenant?.nama_perusahaan);
-  const { totalAmount, tarifSatuan } = await calculateContractAmounts(app, asset || {});
+  const contractNum = await generateContractNumber(primaryAsset?.jenis_aset || 'Ruangan', tenant?.nama_perusahaan);
+  let totalAmount = 0;
+  let totalLuas = 0;
+  let tarifSatuan = 0;
+  const contractAssetRows = [];
 
-  return await prisma.contracts.create({
-    data: {
-      contract_number: contractNum,
-      contract_type: app.application_type?.includes('Perpanjangan') ? 'Perpanjangan' : 'Sewa Baru',
-      tenant_id: app.tenant_id,
-      asset_id: finalAssetId,
-      status: 'Menunggu TTD Tenant',
-      start_date: app.start_date,
-      end_date: app.end_date,
-      jenis_pemanfaatan: app.purpose || `Sewa Ruangan - ${asset?.nama_aset || 'Aset'}`,
-      luas: asset?.luas,
-      tarif_satuan: tarifSatuan,
-      periode_pembayaran: 'Sekaligus di Awal',
-      total_amount: totalAmount
+  for (const itemAsset of assetItems) {
+    const calc = await calculateContractAmounts(app, itemAsset);
+    totalAmount += Number(calc.totalAmount || 0);
+    totalLuas += Number(itemAsset.luas || 0);
+    if (!tarifSatuan && calc.tarifSatuan) tarifSatuan = Number(calc.tarifSatuan);
+    contractAssetRows.push({
+      asset_id: itemAsset.id,
+      luas: itemAsset.luas || null,
+      tarif_satuan: calc.tarifSatuan || null,
+      subtotal: calc.totalAmount || 0
+    });
+  }
+
+  const roomNames = assetItems.map((a) => a.nama_aset).filter(Boolean).join(', ');
+  return await prisma.$transaction(async (tx) => {
+    const created = await tx.contracts.create({
+      data: {
+        contract_number: contractNum,
+        contract_type: app.application_type?.includes('Perpanjangan') ? 'Perpanjangan' : 'Sewa Baru',
+        tenant_id: app.tenant_id,
+        asset_id: finalAssetId,
+        status: 'Menunggu TTD Tenant',
+        start_date: app.start_date,
+        end_date: app.end_date,
+        jenis_pemanfaatan: app.purpose || `Sewa Ruangan - ${roomNames || primaryAsset?.nama_aset || 'Aset'}`,
+        luas: totalLuas || primaryAsset?.luas,
+        tarif_satuan: tarifSatuan,
+        periode_pembayaran: 'Sekaligus di Awal',
+        total_amount: totalAmount
+      }
+    });
+
+    if (contractAssetRows.length > 0) {
+      await tx.contract_assets.createMany({
+        data: contractAssetRows.map((row) => ({
+          contract_id: created.id,
+          ...row
+        }))
+      });
     }
+    return created;
   });
 };
 

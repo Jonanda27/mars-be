@@ -2,10 +2,11 @@ const express = require('express');
 const router = express.Router();
 const logController = require('../controllers/logController');
 const { authMiddleware, authorizeRoles } = require('../middlewares/authMiddleware');
+const { ROLE_GROUPS } = require('../utils/roleMatrix');
 const upload = require('../middlewares/upload');
 
-const LOG_WRITE_ROLES = ['petugas', 'petugas_mini_airport', 'admin', 'admin_mini_airport', 'superadmin', 'dinas'];
-const LOG_READ_ROLES = [...LOG_WRITE_ROLES, 'kepala dinas'];
+const LOG_WRITE_ROLES = ROLE_GROUPS.FIELD_CHECKIN_OPS;
+const LOG_READ_ROLES = ROLE_GROUPS.FIELD_REKAP_READ;
 
 // Create entry (requires field log_evidence for the photo)
 router.post('/entry', authMiddleware, authorizeRoles(...LOG_WRITE_ROLES), upload.single('log_evidence'), logController.createLogEntry);

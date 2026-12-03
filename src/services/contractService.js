@@ -2,13 +2,20 @@ const prisma = require('../config/db');
 const invoiceService = require('./invoiceService');
 const { filterContractsByScope } = require('../utils/adminScope');
 
+const CONTRACT_DETAIL_INCLUDE = {
+  tenants: true,
+  assets: { include: { master_tariffs: true } },
+  contract_assets: {
+    include: {
+      assets: { include: { master_tariffs: true } }
+    }
+  },
+  rental_applications: true
+};
+
 exports.getAllContracts = async (user = null) => {
   const contracts = await prisma.contracts.findMany({
-    include: {
-      tenants: true,
-      assets: true,
-      rental_applications: true
-    },
+    include: CONTRACT_DETAIL_INCLUDE,
     orderBy: { created_at: 'desc' }
   });
 
@@ -19,9 +26,7 @@ exports.getContractById = async (id) => {
   const contract = await prisma.contracts.findUnique({
     where: { id: Number.parseInt(id, 10) },
     include: {
-      tenants: true,
-      assets: true,
-      rental_applications: true,
+      ...CONTRACT_DETAIL_INCLUDE,
       invoices: true
     }
   });
@@ -79,11 +84,7 @@ exports.updateContract = async (id, payload) => {
 exports.getContractsByTenant = async (tenantId) => {
   return await prisma.contracts.findMany({
     where: { tenant_id: Number.parseInt(tenantId, 10) },
-    include: {
-      tenants: true,
-      assets: true,
-      rental_applications: true
-    },
+    include: CONTRACT_DETAIL_INCLUDE,
     orderBy: { id: 'desc' }
   });
 };
@@ -94,11 +95,7 @@ exports.getContractByIdAndTenant = async (id, tenantId) => {
       id: Number.parseInt(id, 10),
       tenant_id: Number.parseInt(tenantId, 10)
     },
-    include: {
-      tenants: true,
-      assets: true,
-      rental_applications: true
-    }
+    include: CONTRACT_DETAIL_INCLUDE
   });
   if (!contract) throw new Error('Contract not found or access denied');
   return contract;
@@ -170,7 +167,8 @@ exports.extendContract = async (id, tenantId, newEndDate) => {
 
 exports.terminateContract = async (id) => {
   const contract = await prisma.contracts.findUnique({
-    where: { id: Number.parseInt(id, 10) }
+    where: { id: Number.parseInt(id, 10) },
+    include: { contract_assets: true }
   });
 
   if (!contract) throw new Error('Contract not found');
@@ -188,24 +186,34 @@ exports.terminateContract = async (id) => {
 
   const terminalContractStatuses = ['Expired', 'Terminated', 'Rejected', 'Ditolak', 'Dibatalkan', 'Selesai'];
 
-  // Guard clause: Check if any other non-expired contract uses this asset
-  if (contract.asset_id) {
+  // Guard clause: Check if any other non-expired contract uses each linked asset
+  const linkedAssetIds = [
+    ...(contract.contract_assets || []).map((ca) => ca.asset_id),
+    ...(contract.asset_id ? [contract.asset_id] : [])
+  ];
+  const uniqueAssetIds = [...new Set(linkedAssetIds.filter(Boolean))];
+
+  for (const linkedAssetId of uniqueAssetIds) {
     const otherActiveContracts = await prisma.contracts.count({
       where: {
-        asset_id: contract.asset_id,
         id: { not: contract.id },
-        status: { notIn: terminalContractStatuses }
+        status: { notIn: terminalContractStatuses },
+        OR: [
+          { asset_id: linkedAssetId },
+          { contract_assets: { some: { asset_id: linkedAssetId } } }
+        ]
       }
     });
 
     if (otherActiveContracts === 0) {
-      // Release the asset back to Available
       await prisma.assets.update({
-        where: { id: contract.asset_id },
+        where: { id: linkedAssetId },
         data: { status: 'Available' }
       });
     }
+  }
 
+  if (contract.asset_id) {
     // Guard clause for aircraft: Check if THIS tenant has another active contract for this asset
     const sameTenantOtherContracts = await prisma.contracts.count({
       where: {
@@ -299,7 +307,7 @@ exports.approveContractByKadis = async (id, kadisName = 'Kepala Dinas', kadisSig
   const contractId = Number.parseInt(id, 10);
   const contract = await prisma.contracts.findUnique({ 
     where: { id: contractId },
-    include: { rental_applications: true, assets: true, tenants: true }
+    include: { rental_applications: true, assets: true, contract_assets: true, tenants: true }
   });
   if (!contract) throw new Error('Contract not found');
   if (['Terminated', 'Dibatalkan', 'Selesai', 'Rejected', 'Ditolak'].includes(contract.status)) {
@@ -336,6 +344,20 @@ exports.approveContractByKadis = async (id, kadisName = 'Kepala Dinas', kadisSig
       where: { contract_id: contractId },
       data: { status: appTargetStatus }
     });
+
+    if (!isPayung) {
+      const linkedAssetIds = [
+        ...(contract.contract_assets || []).map((ca) => ca.asset_id),
+        ...(contract.asset_id ? [contract.asset_id] : [])
+      ];
+      const uniqueAssetIds = [...new Set(linkedAssetIds.filter(Boolean))];
+      if (uniqueAssetIds.length > 0) {
+        await tx.assets.updateMany({
+          where: { id: { in: uniqueAssetIds } },
+          data: { status: 'Occupied' }
+        });
+      }
+    }
 
     // 3. Link aircrafts to this asset if they were selected in the application
     if (contract.rental_applications && contract.rental_applications.length > 0) {

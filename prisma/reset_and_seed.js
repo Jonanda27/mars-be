@@ -8,6 +8,7 @@ async function main() {
 
   const tables = [
     'notifications',
+    'news',
     'otps',
     'parking_warden_handovers',
     'parking_ticket_books',
@@ -17,7 +18,9 @@ async function main() {
     'warnings',
     'invoices',
     'flight_schedules',
+    'rental_application_assets',
     'rental_applications',
+    'contract_assets',
     'contracts',
     'aircrafts',
     'assets',

@@ -181,26 +181,48 @@ exports.fetchAircraftById = async (id) => {
   return aircraft;
 };
 
-const createCustomAircraftType = async (customTypeName, customTypeArea) => {
-  const parsedArea = customTypeArea !== undefined && customTypeArea !== null && customTypeArea !== ''
+const createCustomAircraftType = async (customTypeName, customTypeArea, wingspanM = null, mtowKg = null) => {
+  const parsedWingspan = wingspanM !== undefined && wingspanM !== null && wingspanM !== ''
+    ? Number.parseFloat(wingspanM)
+    : null;
+  const parsedMtow = mtowKg !== undefined && mtowKg !== null && mtowKg !== ''
+    ? Number.parseInt(mtowKg, 10)
+    : null;
+  let parsedArea = customTypeArea !== undefined && customTypeArea !== null && customTypeArea !== ''
     ? Number.parseFloat(customTypeArea)
     : 0;
+  if ((!Number.isFinite(parsedArea) || parsedArea <= 0) && Number.isFinite(parsedWingspan) && parsedWingspan > 0) {
+    parsedArea = Math.round(parsedWingspan * parsedWingspan * 0.85);
+  }
   const newType = await prisma.aircraft_types.create({
     data: {
       jenis_pesawat: customTypeName,
-      luas_efektif_m2: Number.isFinite(parsedArea) ? parsedArea : 0
+      luas_efektif_m2: Number.isFinite(parsedArea) ? parsedArea : 0,
+      ...(Number.isFinite(parsedWingspan) ? { wingspan_m: parsedWingspan } : {}),
+      ...(Number.isInteger(parsedMtow) ? { mtow_kg: parsedMtow } : {})
     }
   });
   return newType.id;
 };
 
 exports.addAircraft = async (data) => {
-  const { registration_number, aircraft_type_id, custom_type_name, custom_type_area, mtow, status, tenant_id, foto, capacity } = data;
+  const {
+    registration_number,
+    aircraft_type_id,
+    custom_type_name,
+    custom_type_area,
+    wingspan_m,
+    mtow,
+    status,
+    tenant_id,
+    foto,
+    capacity
+  } = data;
   
   let final_aircraft_type_id = aircraft_type_id ? parseInt(aircraft_type_id) : null;
   
   if (custom_type_name) {
-    final_aircraft_type_id = await createCustomAircraftType(custom_type_name, custom_type_area);
+    final_aircraft_type_id = await createCustomAircraftType(custom_type_name, custom_type_area, wingspan_m, mtow);
   }
 
   return await prisma.aircrafts.create({

@@ -2,24 +2,35 @@ const { PrismaClient } = require('@prisma/client');
 const prisma = new PrismaClient();
 
 async function main() {
-  console.log('Seeding Assets (1 Hanggar, 1 Apron, dan 8 Tipe Ruangan Berbeda)...');
+  console.log('Seeding Assets (1 Hanggar, 1 Apron, dan 16 Unit Ruangan Resmi Kompleks Hanggar)...');
 
   const timAirport = await prisma.airports.findUnique({ where: { kode_bandara: 'TIM' } });
-  
   if (!timAirport) {
     console.log('Airport TIM not found, please run seed_airports_zones.js first.');
     return;
   }
 
   const zones = await prisma.zones.findMany({ where: { airport_id: timAirport.id } });
-  const getZoneId = (suffix) => zones.find(z => z.kode_zona === `TIM-${suffix}`)?.id;
+  const getZoneId = (suffix) => zones.find((z) => z.kode_zona === `TIM-${suffix}`)?.id;
 
   const tariffs = await prisma.master_tariffs.findMany();
-  const getTariffId = (kode) => tariffs.find(t => t.kode_tarif === kode)?.id;
+  const getTariffId = (kode) => tariffs.find((t) => t.kode_tarif === kode)?.id;
+
+  // Hapus ruangan dummy lama (TIM-RMG-01 s/d TIM-RMG-08) jika tidak terikat kontrak aktif
+  const deletedDummy = await prisma.assets.deleteMany({
+    where: {
+      kode_aset: { startsWith: 'TIM-RMG-' },
+      contracts: { none: {} },
+      rental_applications: { none: {} }
+    }
+  });
+  if (deletedDummy.count > 0) {
+    console.log(`Removed ${deletedDummy.count} legacy dummy room assets (TIM-RMG-*).`);
+  }
 
   const assetsData = [
     // ==========================================
-    // 1. HANGGAR (Hanya 1 Aset Hanggar)
+    // 1. HANGGAR (Area Parkir Pesawat Hanggar)
     // ==========================================
     {
       kode_aset: 'TIM-HGR-01',
@@ -29,7 +40,7 @@ async function main() {
       zone_id: getZoneId('HNGR'),
       lokasi: 'Sisi Timur Apron',
       koordinat_gis: '-4.526337, 136.876091',
-      luas: 2700, // 50m x 54m = 2700 m²
+      luas: 2700,
       satuan: 'm²',
       kapasitas: '3 Pesawat Narrow Body',
       kondisi: 'Baik',
@@ -43,17 +54,13 @@ async function main() {
         fasilitas_air: 'PAM & Sumur Bor',
         pintu_hanggar: 'Motorized Sliding Door (Lebar 45m)',
         apron_connection: 'Akses Langsung ke Taxiway Alpha',
-        workshop: 'Tersedia (2 Ruang)',
-        office: 'Tersedia (1 Ruang Manager, 1 Staff)',
-        storage: 'Gudang Suku Cadang',
-        toilet: '4 Toilet',
         fire_safety: 'Hydrant, Fire Extinguisher, Smoke Detector',
         fasilitas_lainnya: 'CCTV 24 Jam'
       }
     },
 
     // ==========================================
-    // 2. APRON (Hanya 1 Aset Apron)
+    // 2. APRON (Area Parkir Pesawat Apron)
     // ==========================================
     {
       kode_aset: 'TIM-APRN-01',
@@ -77,254 +84,81 @@ async function main() {
         fire_safety: 'Akses Langsung PKP-PK',
         keamanan: 'Akses Terbatas Airside, CCTV 24 Jam'
       }
-    },
-
-    // ==========================================
-    // 3. RUANGAN (8 Tipe Berbeda Masing-Masing 1)
-    // ==========================================
-    // 3.1. Di Dalam Terminal - Tertutup dengan AC
-    {
-      kode_aset: 'TIM-RMG-01',
-      jenis_aset: 'Ruangan',
-      nama_aset: 'Ruang Kantor Terminal',
-      airport_id: timAirport.id,
-      zone_id: getZoneId('TERM'),
-      lokasi: 'Lantai 1, Terminal Penumpang',
-      koordinat_gis: '-4.530762, 136.882740',
-      luas: 48,
-      satuan: 'm²',
-      kapasitas: '10-12 Orang',
-      kondisi: 'Baik',
-      status: 'Available',
-      master_tariff_id: getTariffId('TRF-RMG-IN-TTAC') || null,
-      spesifikasi_detail: {
-        lokasi_zona: 'Di Dalam Terminal',
-        tipe_ruangan: 'Tertutup',
-        fasilitas_ac: true,
-        fasilitas_listrik: '2.200 VA',
-        fasilitas_air: 'PAM',
-        toilet: '1 Toilet',
-        furniture: 'Meja kerja, Kursi, Lemari arsip',
-        koneksi_internet: 'Tersedia (LAN)',
-        keamanan: 'CCTV Koridor, Kunci Elektronik',
-        fasilitas_lainnya: 'Akses Parkir Terminal'
-      }
-    },
-
-    // 3.2. Di Dalam Terminal - Tertutup tanpa AC
-    {
-      kode_aset: 'TIM-RMG-02',
-      jenis_aset: 'Ruangan',
-      nama_aset: 'Ruang Arsip & Logistik Terminal',
-      airport_id: timAirport.id,
-      zone_id: getZoneId('TERM'),
-      lokasi: 'Lantai Dasar, Terminal Penumpang',
-      koordinat_gis: '-4.530577, 136.882418',
-      luas: 30,
-      satuan: 'm²',
-      kapasitas: 'Penyimpanan Dokumen & Arsip',
-      kondisi: 'Baik',
-      status: 'Available',
-      master_tariff_id: getTariffId('TRF-RMG-IN-TT') || null,
-      spesifikasi_detail: {
-        lokasi_zona: 'Di Dalam Terminal',
-        tipe_ruangan: 'Tertutup',
-        fasilitas_ac: false,
-        fasilitas_listrik: '1.300 VA',
-        fasilitas_air: '-',
-        toilet: 'Toilet Umum Terminal',
-        furniture: 'Rak arsip besi, Meja admin',
-        koneksi_internet: 'Tersedia (LAN)',
-        keamanan: 'Kunci Manual, Smoke Detector',
-        fasilitas_lainnya: 'Ventilasi Exhaust Fan'
-      }
-    },
-
-    // 3.3. Di Dalam Terminal - Terbuka dengan AC
-    {
-      kode_aset: 'TIM-RMG-03',
-      jenis_aset: 'Ruangan',
-      nama_aset: 'Counter Check-in & Customer Service',
-      airport_id: timAirport.id,
-      zone_id: getZoneId('TERM'),
-      lokasi: 'Lantai 1, Area Check-in Terminal',
-      koordinat_gis: '-4.530348, 136.882013',
-      luas: 24,
-      satuan: 'm²',
-      kapasitas: '4-6 Petugas',
-      kondisi: 'Baik',
-      status: 'Available',
-      master_tariff_id: getTariffId('TRF-RMG-IN-TBAC') || null,
-      spesifikasi_detail: {
-        lokasi_zona: 'Di Dalam Terminal',
-        tipe_ruangan: 'Terbuka',
-        fasilitas_ac: true,
-        fasilitas_listrik: '1.300 VA',
-        fasilitas_air: '-',
-        toilet: 'Toilet Umum Terminal',
-        furniture: 'Counter built-in, Kursi petugas',
-        koneksi_internet: 'Tersedia (WiFi & LAN)',
-        keamanan: 'CCTV Area, Security Terminal',
-        fasilitas_lainnya: 'Akses langsung ke area keberangkatan'
-      }
-    },
-
-    // 3.4. Di Dalam Terminal - Terbuka tanpa AC
-    {
-      kode_aset: 'TIM-RMG-04',
-      jenis_aset: 'Ruangan',
-      nama_aset: 'Area Selasar Komersil Terminal',
-      airport_id: timAirport.id,
-      zone_id: getZoneId('TERM'),
-      lokasi: 'Selasar Barat, Terminal Penumpang',
-      koordinat_gis: '-4.530107, 136.881651',
-      luas: 20,
-      satuan: 'm²',
-      kapasitas: 'Booth / Stand Usaha',
-      kondisi: 'Baik',
-      status: 'Available',
-      master_tariff_id: getTariffId('TRF-RMG-IN-TB') || null,
-      spesifikasi_detail: {
-        lokasi_zona: 'Di Dalam Terminal',
-        tipe_ruangan: 'Terbuka',
-        fasilitas_ac: false,
-        fasilitas_listrik: '900 VA',
-        fasilitas_air: '-',
-        toilet: 'Toilet Umum Terminal',
-        furniture: 'Space only',
-        koneksi_internet: 'WiFi Terminal',
-        keamanan: 'CCTV Koridor',
-        fasilitas_lainnya: 'Lalu lintas penumpang tinggi'
-      }
-    },
-
-    // 3.5. Di Luar Terminal - Tertutup dengan AC
-    {
-      kode_aset: 'TIM-RMG-05',
-      jenis_aset: 'Ruangan',
-      nama_aset: 'Kantor Operasional Ground Handling',
-      airport_id: timAirport.id,
-      zone_id: getZoneId('SUPP'),
-      lokasi: 'Gedung Pendukung, Sisi Airside',
-      koordinat_gis: '-4.529872, 136.881250',
-      luas: 64,
-      satuan: 'm²',
-      kapasitas: '8-10 Orang',
-      kondisi: 'Baik',
-      status: 'Available',
-      master_tariff_id: getTariffId('TRF-RMG-OUT-TTAC') || null,
-      spesifikasi_detail: {
-        lokasi_zona: 'Di Luar Terminal',
-        tipe_ruangan: 'Tertutup',
-        fasilitas_ac: true,
-        fasilitas_listrik: '3.500 VA',
-        fasilitas_air: 'PAM',
-        toilet: '2 Toilet',
-        furniture: 'Meja kerja, Kursi, Loker, Papan informasi',
-        koneksi_internet: 'Tersedia (LAN & WiFi)',
-        keamanan: 'CCTV, Akses Badge',
-        fasilitas_lainnya: 'Akses langsung ke Apron'
-      }
-    },
-
-    // 3.6. Di Luar Terminal - Tertutup tanpa AC
-    {
-      kode_aset: 'TIM-RMG-06',
-      jenis_aset: 'Ruangan',
-      nama_aset: 'Ruang Gudang Kargo Luar Terminal',
-      airport_id: timAirport.id,
-      zone_id: getZoneId('COMM'),
-      lokasi: 'Area Kargo, Sisi Selatan Terminal',
-      koordinat_gis: '-4.529452, 136.880560',
-      luas: 120,
-      satuan: 'm²',
-      kapasitas: 'Penyimpanan Kargo',
-      kondisi: 'Baik',
-      status: 'Available',
-      master_tariff_id: getTariffId('TRF-RMG-OUT-TT') || null,
-      spesifikasi_detail: {
-        lokasi_zona: 'Di Luar Terminal',
-        tipe_ruangan: 'Tertutup',
-        fasilitas_ac: false,
-        fasilitas_listrik: '4.400 VA',
-        fasilitas_air: '-',
-        toilet: '1 Toilet',
-        furniture: 'Rak penyimpanan industrial',
-        koneksi_internet: '-',
-        keamanan: 'CCTV, Security 24 Jam',
-        fasilitas_lainnya: 'Loading dock, Akses kendaraan berat'
-      }
-    },
-
-    // 3.7. Di Luar Terminal - Terbuka dengan AC
-    {
-      kode_aset: 'TIM-RMG-07',
-      jenis_aset: 'Ruangan',
-      nama_aset: 'Shelter Pengawas Lapangan',
-      airport_id: timAirport.id,
-      zone_id: getZoneId('SUPP'),
-      lokasi: 'Sisi Timur Apron, Area Luar Terminal',
-      koordinat_gis: '-4.5261, 136.8880',
-      luas: 25,
-      satuan: 'm²',
-      kapasitas: '3-4 Petugas',
-      kondisi: 'Baik',
-      status: 'Available',
-      master_tariff_id: getTariffId('TRF-RMG-OUT-TBAC') || null,
-      spesifikasi_detail: {
-        lokasi_zona: 'Di Luar Terminal',
-        tipe_ruangan: 'Terbuka',
-        fasilitas_ac: true,
-        fasilitas_listrik: '2.200 VA',
-        fasilitas_air: '-',
-        toilet: 'Toilet Portabel Terdekat',
-        furniture: 'Meja pantau, Kursi petugas, AC Standing Portable',
-        koneksi_internet: 'WiFi Airside',
-        keamanan: 'CCTV Area Apron',
-        fasilitas_lainnya: 'Pandangan langsung ke apron & taxiway'
-      }
-    },
-
-    // 3.8. Di Luar Terminal - Terbuka tanpa AC
-    {
-      kode_aset: 'TIM-RMG-08',
-      jenis_aset: 'Ruangan',
-      nama_aset: 'Kios Komersil Luar Terminal',
-      airport_id: timAirport.id,
-      zone_id: getZoneId('COMM'),
-      lokasi: 'Area Komersil Luar Terminal',
-      koordinat_gis: '-4.529662, 136.880905',
-      luas: 18,
-      satuan: 'm²',
-      kapasitas: '2-3 Orang',
-      kondisi: 'Baik',
-      status: 'Available',
-      master_tariff_id: getTariffId('TRF-RMG-OUT-TB') || null,
-      spesifikasi_detail: {
-        lokasi_zona: 'Di Luar Terminal',
-        tipe_ruangan: 'Terbuka',
-        fasilitas_ac: false,
-        fasilitas_listrik: '900 VA',
-        fasilitas_air: '-',
-        toilet: 'Toilet Umum Area Luar Terminal',
-        furniture: 'Meja display, Kursi',
-        koneksi_internet: '-',
-        keamanan: 'CCTV Area Komersil',
-        fasilitas_lainnya: 'Akses langsung pedestrian'
-      }
     }
   ];
 
-  for (const asset of assetsData) {
-    await prisma.assets.upsert({
-      where: { kode_aset: asset.kode_aset },
-      update: asset,
-      create: asset
+  // ==========================================
+  // 3. 16 UNIT RUANGAN RESMI KOMPLEKS HANGGAR (Blok A1-A4 & B1-B4, Lantai 1 & 2)
+  // Sesuai Sheet: MASA BERLAKU, MOU, PEMBAYARAN (10 Terpakai, 6 Tersedia)
+  // ==========================================
+  const officialRooms = [
+    // Blok A
+    { code: 'A1-L1', name: 'Ruangan Hanggar A1 Lantai 1', blok: 'A1', lantai: 1, ac: true, status: 'Occupied', lat: -4.526310, lng: 136.876010 },
+    { code: 'A1-L2', name: 'Ruangan Hanggar A1 Lantai 2', blok: 'A1', lantai: 2, ac: false, status: 'Occupied', lat: -4.526315, lng: 136.876025 },
+    { code: 'A2-L1', name: 'Ruangan Hanggar A2 Lantai 1', blok: 'A2', lantai: 1, ac: true, status: 'Occupied', lat: -4.526320, lng: 136.876040 },
+    { code: 'A2-L2', name: 'Ruangan Hanggar A2 Lantai 2', blok: 'A2', lantai: 2, ac: true, status: 'Available', lat: -4.526325, lng: 136.876055 },
+    { code: 'A3-L1', name: 'Ruangan Hanggar A3 Lantai 1', blok: 'A3', lantai: 1, ac: true, status: 'Occupied', lat: -4.526330, lng: 136.876070 },
+    { code: 'A3-L2', name: 'Ruangan Hanggar A3 Lantai 2', blok: 'A3', lantai: 2, ac: true, status: 'Available', lat: -4.526335, lng: 136.876085 },
+    { code: 'A4-L1', name: 'Ruangan Hanggar A4 Lantai 1', blok: 'A4', lantai: 1, ac: true, status: 'Occupied', lat: -4.526340, lng: 136.876100 },
+    { code: 'A4-L2', name: 'Ruangan Hanggar A4 Lantai 2', blok: 'A4', lantai: 2, ac: true, status: 'Occupied', lat: -4.526345, lng: 136.876115 },
+    // Blok B
+    { code: 'B1-L1', name: 'Ruangan Hanggar B1 Lantai 1', blok: 'B1', lantai: 1, ac: false, status: 'Occupied', lat: -4.526360, lng: 136.876010 },
+    { code: 'B1-L2', name: 'Ruangan Hanggar B1 Lantai 2', blok: 'B1', lantai: 2, ac: true, status: 'Available', lat: -4.526365, lng: 136.876025 },
+    { code: 'B2-L1', name: 'Ruangan Hanggar B2 Lantai 1', blok: 'B2', lantai: 1, ac: true, status: 'Occupied', lat: -4.526370, lng: 136.876040 },
+    { code: 'B2-L2', name: 'Ruangan Hanggar B2 Lantai 2', blok: 'B2', lantai: 2, ac: true, status: 'Available', lat: -4.526375, lng: 136.876055 },
+    { code: 'B3-L1', name: 'Ruangan Hanggar B3 Lantai 1', blok: 'B3', lantai: 1, ac: true, status: 'Occupied', lat: -4.526380, lng: 136.876070 },
+    { code: 'B3-L2', name: 'Ruangan Hanggar B3 Lantai 2', blok: 'B3', lantai: 2, ac: true, status: 'Available', lat: -4.526385, lng: 136.876085 },
+    { code: 'B4-L1', name: 'Ruangan Hanggar B4 Lantai 1', blok: 'B4', lantai: 1, ac: true, status: 'Occupied', lat: -4.526390, lng: 136.876100 },
+    { code: 'B4-L2', name: 'Ruangan Hanggar B4 Lantai 2', blok: 'B4', lantai: 2, ac: true, status: 'Available', lat: -4.526395, lng: 136.876115 }
+  ];
+
+  const acTariffId = getTariffId('TRF-RMG-OUT-TTAC') || getTariffId('TRF-RNG-OUT-T-AC') || null;
+  const nonAcTariffId = getTariffId('TRF-RMG-OUT-TT') || getTariffId('TRF-RNG-OUT-TA-AC') || null;
+
+  for (const room of officialRooms) {
+    assetsData.push({
+      kode_aset: `TIM-RNG-${room.code}`,
+      jenis_aset: 'Ruangan',
+      nama_aset: room.name,
+      airport_id: timAirport.id,
+      zone_id: getZoneId('HNGR') || getZoneId('TERM'),
+      lokasi: `Gedung Hanggar Mozes Kilangin - Blok ${room.blok}, Lantai ${room.lantai}`,
+      koordinat_gis: `${room.lat}, ${room.lng}`,
+      luas: 40,
+      satuan: 'm²',
+      kapasitas: room.ac ? 'Kantor Operasional Maskapai (6-8 Orang)' : 'Ruang Teknis / Logistik (Non-AC)',
+      kondisi: 'Baik',
+      status: room.status,
+      master_tariff_id: room.ac ? acTariffId : nonAcTariffId,
+      spesifikasi_detail: {
+        lokasi_zona: 'Di Luar Terminal',
+        blok: room.blok,
+        lantai: room.lantai,
+        tipe_ruangan: 'Tertutup',
+        fasilitas_ac: room.ac,
+        tarif_per_m2_bulan: room.ac ? 72000 : 38000,
+        fasilitas_listrik: '2.200 VA'
+      }
     });
-    console.log(`Asset ensured: ${asset.kode_aset} - ${asset.nama_aset} (${asset.jenis_aset})`);
   }
 
-  console.log('Seeding Assets finished.');
+  for (const asset of assetsData) {
+    const { spesifikasi_detail, ...coreData } = asset;
+    await prisma.assets.upsert({
+      where: { kode_aset: asset.kode_aset },
+      update: {
+        ...coreData,
+        spesifikasi_detail: spesifikasi_detail || undefined
+      },
+      create: {
+        ...coreData,
+        spesifikasi_detail: spesifikasi_detail || undefined
+      }
+    });
+    console.log(`Asset ensured: ${asset.kode_aset} - ${asset.nama_aset} (${asset.status})`);
+  }
+
+  console.log('Seeding Assets finished (16 official rooms + Hanggar + Apron).');
 }
 
 main()

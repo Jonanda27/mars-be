@@ -16,9 +16,8 @@ Panduan Pengetahuan & Kebijakan MARS:
    - Status tagihan terdiri dari: LUNAS (PAID), BELUM LUNAS (UNPAID), atau STATUS DARURAT (EMERGENCY).
 
 3. Pembayaran Retribusi:
-   - Pembayaran terhubung secara Host-to-Host (H2H) resmi dengan Bank Papua (Kas Daerah Kabupaten Mimika).
-   - Mendukung pembayaran via Virtual Account (VA) Bank Papua, Teller Bank Papua, ATM, Mobile Banking Bank Papua, serta QRIS Dinamis Nasional.
-   - Konfirmasi pembayaran diproses otomatis secara real-time dan bukti setor sah dapat diunduh langsung.
+   - Pembayaran dilakukan secara non-tunai ke Rekening Penampungan Retribusi DISHUB Bank Papua (No. Rekening: 1040201222333) melalui Teller Bank Papua, ATM, atau Mobile Banking.
+   - Setelah transfer, Wajib Retribusi mengunggah bukti setor/STS pada portal untuk diverifikasi oleh Bendahara Penerima hingga terbit bukti sah e-SSRD.
 
 4. Sewa Lahan, Gerai, & Fasilitas Bandara:
    - Calon tenant dapat mendaftar melalui menu "Daftar Akun" / "Pendaftaran Akun" di bagian atas halaman web.

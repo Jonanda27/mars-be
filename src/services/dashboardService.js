@@ -12,6 +12,7 @@ const {
   filterContractsByScope, 
   filterAssetsByScope, 
   filterOperationalLogsByScope,
+  filterApplicationsByScope,
   getAdminScope 
 } = require('../utils/adminScope');
 

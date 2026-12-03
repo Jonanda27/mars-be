@@ -1,5 +1,6 @@
 const fs = require('fs');
 const path = require('path');
+const { OFFICIAL_BANK_ACCOUNT } = require('../utils/domainHelpers');
 
 /**
  * Service untuk menganalisis gambar bukti transfer / STS menggunakan OpenAI Vision (gpt-4o-mini).
@@ -99,7 +100,7 @@ Tugas Anda adalah membaca gambar struk bukti transfer bank, resi ATM, tangkapan 
 Pahami konteks perbankan Indonesia:
 - Bedakan antara Nomor Referensi / No. Transaksi (misal: 2026100799812) dengan Nominal Transfer (misal: Rp 3.570.000).
 - Abaikan biaya administrasi transfer (misal BI-Fast Rp2.500 atau online Rp6.500) dan ambil nominal pokok/murni yang ditransfer ke rekening tujuan.
-- Rekening Kas Umum Daerah (Kasda) Kab. Mimika adalah Bank Papua No. Rekening: 100-01-02-00045-8 atas nama "Kas Umum Daerah Kab. Mimika".
+- Rekening Kas Umum Daerah (Kasda) Kab. Mimika adalah ${OFFICIAL_BANK_ACCOUNT.bank_name} No. Rekening: ${OFFICIAL_BANK_ACCOUNT.account_number} atas nama "${OFFICIAL_BANK_ACCOUNT.account_holder}".
 - Hasil HARUS berupa JSON murni dengan format schema berikut.`;
 
     const userPrompt = `Analisis bukti transfer ini dan ekstrak informasinya dalam format JSON dengan field berikut:
