@@ -1,13 +1,17 @@
 const bcrypt = require('bcryptjs');
+const crypto = require('crypto');
 const jwt = require('jsonwebtoken');
 const prisma = require('../config/db');
 
-const JWT_SECRET = process.env.JWT_SECRET || 'secret_key_mars_2026';
+if (!process.env.JWT_SECRET) {
+  throw new Error('FATAL: JWT_SECRET environment variable must be set');
+}
+const JWT_SECRET = process.env.JWT_SECRET;
 const { sendOtpEmail } = require('./emailService');
 
 exports.requestOtp = async (email) => {
-  // Generate 6 digit OTP
-  const otpCode = Math.floor(100000 + Math.random() * 900000).toString();
+  // Generate 6 digit OTP using CSPRNG
+  const otpCode = crypto.randomInt(100000, 1000000).toString();
   const expiresAt = new Date(Date.now() + 5 * 60 * 1000); // 5 minutes
 
   await prisma.otps.upsert({
@@ -119,7 +123,7 @@ exports.loginUser = async (username, password) => {
 
   const tenantData = user.tenants && user.tenants.length > 0 ? user.tenants[0] : null;
 
-  const payload = {
+  const jwtPayload = {
     id: user.id,
     username: user.username,
     role: user.role,
@@ -128,6 +132,10 @@ exports.loginUser = async (username, password) => {
     airport_name: user.mini_airports ? user.mini_airports.nama_bandara : (user.airports ? user.airports.nama_bandara : null),
     airport_code: user.mini_airports ? user.mini_airports.kode_bandara : (user.airports ? user.airports.kode_bandara : null),
     airport_type: user.mini_airport_id ? 'mini' : (user.airport_id ? 'main' : null),
+    nama_lengkap: user.nama_lengkap || null,
+    nip: user.nip || null,
+    jabatan: user.jabatan || null,
+    pangkat: user.pangkat || null,
     tenant_id: tenantData ? tenantData.id : null,
     tenant_id_str: tenantData ? tenantData.tenant_id_str : null,
     nama_perusahaan: tenantData ? tenantData.nama_perusahaan : null,
@@ -135,9 +143,16 @@ exports.loginUser = async (username, password) => {
     status_verifikasi: tenantData ? tenantData.status_verifikasi : null
   };
 
-  const token = jwt.sign(payload, JWT_SECRET, { expiresIn: '1d' });
+  // Jangan masukkan signature_url (base64 besar) ke dalam JWT agar header Authorization tidak melebihi batas 16KB (HTTP 431)
+  const token = jwt.sign(jwtPayload, JWT_SECRET, { expiresIn: '1d' });
 
-  return { token, user: payload };
+  return {
+    token,
+    user: {
+      ...jwtPayload,
+      signature_url: user.signature_url || null
+    }
+  };
 };
 
 exports.getUserProfile = async (userId) => {
@@ -167,10 +182,80 @@ exports.getUserProfile = async (userId) => {
     airport_name: user.mini_airports ? user.mini_airports.nama_bandara : (user.airports ? user.airports.nama_bandara : null),
     airport_code: user.mini_airports ? user.mini_airports.kode_bandara : (user.airports ? user.airports.kode_bandara : null),
     airport_type: user.mini_airport_id ? 'mini' : (user.airport_id ? 'main' : null),
+    nama_lengkap: user.nama_lengkap || null,
+    nip: user.nip || null,
+    jabatan: user.jabatan || null,
+    pangkat: user.pangkat || null,
+    signature_url: user.signature_url || null,
     tenant_id: tenantData ? tenantData.id : null,
     tenant_id_str: tenantData ? tenantData.tenant_id_str : null,
     nama_perusahaan: tenantData ? tenantData.nama_perusahaan : null,
     jenis_tenant: tenantData ? tenantData.jenis_tenant : null,
     status_verifikasi: tenantData ? tenantData.status_verifikasi : null
+  };
+};
+
+exports.updateUserProfile = async (userId, data) => {
+  const cleanStr = (val) => {
+    if (val === undefined) return undefined;
+    if (val === null) return null;
+    const trimmed = String(val).trim();
+    return trimmed.length > 0 ? trimmed : null;
+  };
+
+  await prisma.users.update({
+    where: { id: userId },
+    data: {
+      nama_lengkap: cleanStr(data.nama_lengkap),
+      nip: cleanStr(data.nip),
+      jabatan: cleanStr(data.jabatan),
+      pangkat: cleanStr(data.pangkat),
+      signature_url: data.signature_url === undefined ? undefined : (data.signature_url || null)
+    }
+  });
+
+  return await exports.getUserProfile(userId);
+};
+
+exports.getOfficialProfiles = async () => {
+  const users = await prisma.users.findMany({
+    where: {
+      role: {
+        in: ['kepala dinas', 'kadis', 'admin', 'dinas', 'bendahara_penerima', 'bendahara']
+      }
+    },
+    select: {
+      id: true,
+      role: true,
+      nama_lengkap: true,
+      nip: true,
+      jabatan: true,
+      pangkat: true,
+      signature_url: true
+    },
+    orderBy: { id: 'asc' }
+  });
+
+  const pickBest = (roles) => {
+    const matches = users.filter((u) => roles.includes((u.role || '').toLowerCase().trim()));
+    if (matches.length === 0) return null;
+    const withName = matches.find((u) => Boolean(u.nama_lengkap && u.nama_lengkap.trim()));
+    const chosen = withName || matches[0];
+    return {
+      nama_lengkap: chosen.nama_lengkap || null,
+      nip: chosen.nip || null,
+      jabatan: chosen.jabatan || null,
+      pangkat: chosen.pangkat || null,
+      signature_url: chosen.signature_url || null
+    };
+  };
+
+  const bendaharaProfile = pickBest(['bendahara_penerima', 'bendahara']);
+  const dinasProfile = pickBest(['dinas']);
+
+  return {
+    kepala_dinas: pickBest(['kepala dinas', 'kadis']),
+    kepala_upbu: pickBest(['admin']),
+    bendahara_dinas: (bendaharaProfile && bendaharaProfile.nama_lengkap) ? bendaharaProfile : (dinasProfile || bendaharaProfile)
   };
 };

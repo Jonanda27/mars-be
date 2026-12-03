@@ -1,5 +1,34 @@
 const nodemailer = require('nodemailer');
 const dayjs = require('dayjs');
+const { safeJsonParse } = require('../utils/domainHelpers');
+
+const formatWitDate = (dateInput) => {
+  if (!dateInput) return '-';
+  const d = new Date(dateInput);
+  if (Number.isNaN(d.getTime())) return '-';
+  return d.toLocaleDateString('id-ID', {
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+    timeZone: 'Asia/Jayapura'
+  });
+};
+
+const formatWitDateTime = (dateInput) => {
+  if (!dateInput) return '-';
+  const d = new Date(dateInput);
+  if (Number.isNaN(d.getTime())) return '-';
+  const formatted = d.toLocaleString('id-ID', {
+    day: '2-digit',
+    month: 'long',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+    timeZone: 'Asia/Jayapura'
+  });
+  return `${formatted.replace('.', ':')} WIT`;
+};
 
 let transporter = null;
 
@@ -183,7 +212,7 @@ exports.sendChatOtpEmail = async (to, name, otpCode) => {
         badgeBg: '#e0f2fe',
         badgeColor: '#0369a1',
         recipientName: name || 'Bapak/Ibu',
-        introParagraph: 'Anda sedang memulai sesi konsultasi dan tanya jawab langsung dengan <strong>M Naufal (Asisten Cerdas MARS)</strong> pada layanan helpdesk resmi Bandara Mozes Kilangin Timika. Silakan gunakan kode OTP di bawah ini untuk memverifikasi sesi percakapan Anda:',
+        introParagraph: 'Anda sedang memulai sesi konsultasi dan tanya jawab langsung dengan <strong>MARSHA (Asisten Cerdas MARS)</strong> pada layanan helpdesk resmi Bandara Mozes Kilangin Timika. Silakan gunakan kode OTP di bawah ini untuk memverifikasi sesi percakapan Anda:',
         otpCode: otpCode,
         validityMinutes: 5,
         benefitParagraph: 'Setelah verifikasi selesai, Anda dapat langsung menanyakan informasi terkait tarif retribusi bandara, e-SKRD, fasilitas terminal/apron, serta panduan pembayaran resmi Kas Daerah Bank Papua.',
@@ -204,9 +233,8 @@ exports.sendChatOtpEmail = async (to, name, otpCode) => {
 exports.sendEmergencyInvoiceEmail = async ({ to, invoice, log, contract, paymentLink }) => {
   try {
     const tp = await initTransporter();
-    const dueDateFormatted = invoice.due_date 
-      ? new Date(invoice.due_date).toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' })
-      : '-';
+    const dueDateFormatted = formatWitDate(invoice?.due_date);
+    const contractFasilitas = safeJsonParse(contract?.fasilitas, {});
 
     const mailOptions = {
       from: '"UPBU Mozes Kilangin - Dishub Mimika" <noreply@mars.mimikakab.go.id>',
@@ -237,11 +265,11 @@ exports.sendEmergencyInvoiceEmail = async ({ to, invoice, log, contract, payment
             </tr>
             <tr style="background: #f8fafc;">
               <td style="padding: 10px 12px; border: 1px solid #e2e8f0; font-weight: bold;">Registrasi Armada</td>
-              <td style="padding: 10px 12px; border: 1px solid #e2e8f0; font-weight: bold;">${log?.registration_number || contract?.fasilitas?.registration_number || '-'}</td>
+              <td style="padding: 10px 12px; border: 1px solid #e2e8f0; font-weight: bold;">${log?.registration_number || contractFasilitas?.registration_number || '-'}</td>
             </tr>
             <tr>
               <td style="padding: 10px 12px; border: 1px solid #e2e8f0; font-weight: bold;">Total Retribusi</td>
-              <td style="padding: 10px 12px; border: 1px solid #e2e8f0; font-size: 16px; font-weight: bold; color: #047857;">Rp ${Number(invoice.amount).toLocaleString('id-ID')}</td>
+              <td style="padding: 10px 12px; border: 1px solid #e2e8f0; font-size: 16px; font-weight: bold; color: #047857;">Rp ${Number(invoice?.amount || 0).toLocaleString('id-ID')}</td>
             </tr>
             <tr style="background: #f8fafc;">
               <td style="padding: 10px 12px; border: 1px solid #e2e8f0; font-weight: bold;">Jatuh Tempo</td>
@@ -253,7 +281,7 @@ exports.sendEmergencyInvoiceEmail = async ({ to, invoice, log, contract, payment
             <p style="margin: 0 0 4px 0; font-size: 13px; font-weight: bold; color: #15803d;">Rekening Resmi Kas Daerah / Dishub Kab. Mimika:</p>
             <p style="margin: 0; font-size: 12px; line-height: 1.6; color: #166534;">
               Bank: <strong>Bank BPD Papua (Bank Papua)</strong><br />
-              Nomor Rekening: <strong>100-01-000000-0</strong><br />
+              Nomor Rekening: <strong>100-01-02-00045-8</strong><br />
               Atas Nama: <strong>Bendahara Penerimaan Dishub Kab. Mimika</strong>
             </p>
           </div>
@@ -293,9 +321,7 @@ exports.sendEmergencyInvoiceEmail = async ({ to, invoice, log, contract, payment
 exports.sendWarningLetterEmail = async ({ to, tenant, warning, invoice, pdfAttachment }) => {
   try {
     const tp = await initTransporter();
-    const dueDateFormatted = invoice?.due_date 
-      ? new Date(invoice.due_date).toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' })
-      : '-';
+    const dueDateFormatted = formatWitDate(invoice?.due_date);
 
     const isPemberitahuan = (warning.type || '').includes('Pemberitahuan');
     const isTeguran = (warning.type || '').includes('Teguran');
@@ -339,7 +365,7 @@ exports.sendWarningLetterEmail = async ({ to, tenant, warning, invoice, pdfAttac
         <td width="85" valign="top">Nomor</td>
         <td width="15" valign="top">:</td>
         <td valign="top" style="font-weight: bold;">${warning.warning_number}</td>
-        <td align="right" valign="top">Timika, ${new Date().toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' })}</td>
+        <td align="right" valign="top">Timika, ${formatWitDate(new Date())}</td>
       </tr>
       <tr>
         <td valign="top">Sifat</td>
@@ -428,15 +454,9 @@ exports.sendHangarEntryPermitEmail = async ({ to, schedule, tenant, officer, pdf
     const tp = await initTransporter();
     const fromEmail = process.env.SMTP_USER || 'akunai2705@gmail.com';
 
-    const arrivalFormatted = schedule.estimated_arrival
-      ? dayjs(schedule.estimated_arrival).format('DD MMMM YYYY, HH:mm') + ' WIT'
-      : '-';
-    const departureFormatted = schedule.estimated_departure
-      ? dayjs(schedule.estimated_departure).format('DD MMMM YYYY, HH:mm') + ' WIT'
-      : '-';
-    const verifiedAtFormatted = schedule.verified_at
-      ? dayjs(schedule.verified_at).format('DD MMMM YYYY, HH:mm') + ' WIT'
-      : dayjs().format('DD MMMM YYYY, HH:mm') + ' WIT';
+    const arrivalFormatted = formatWitDateTime(schedule.estimated_arrival);
+    const departureFormatted = formatWitDateTime(schedule.estimated_departure);
+    const verifiedAtFormatted = formatWitDateTime(schedule.verified_at || new Date());
 
     const qrData = encodeURIComponent(`MOZES-PERMIT:${schedule.schedule_number}|${schedule.registration_number}|${schedule.parking_location || 'Hanggar'}`);
     const qrCodeUrl = `https://api.qrserver.com/v1/create-qr-code/?size=130x130&data=${qrData}`;

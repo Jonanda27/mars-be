@@ -3,6 +3,64 @@ const crypto = require('crypto');
 const emailService = require('./emailService');
 const aiVisionService = require('./aiVisionService');
 const { filterInvoicesByScope } = require('../utils/adminScope');
+const { getNextSequenceValue, padSeq } = require('../utils/sequenceGenerator');
+const { getWitDateParts } = require('../utils/domainHelpers');
+
+const generateNextInvoiceNumber = async (prefix, date = new Date(), txClient = null) => {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const seqVal = await getNextSequenceValue('invoices', txClient);
+  return `${prefix}/${year}/${month}/${padSeq(seqVal)}`;
+};
+
+/**
+ * Menerbitkan invoice dan mengklaim operational_logs secara atomik di dalam 1 interactive transaction.
+ * Mencegah double-billing (409 Conflict) serta memastikan invoice_id selalu terisi atomik.
+ */
+const createInvoiceAndClaimLogs = async ({
+  logIds,
+  numberPrefix,
+  numberDate = new Date(),
+  invoiceData,
+  include,
+  extraLogData = {}
+}) => {
+  const ids = Array.isArray(logIds) ? logIds : [logIds];
+  return await prisma.$transaction(async (tx) => {
+    const claimed = await tx.operational_logs.updateMany({
+      where: {
+        id: { in: ids },
+        billing_status: 'Unbilled'
+      },
+      data: {
+        billing_status: 'Billed',
+        ...extraLogData
+      }
+    });
+
+    if (claimed.count !== ids.length) {
+      const err = new Error('Sebagian atau seluruh log operasional sudah ditagihkan oleh proses lain.');
+      err.statusCode = 409;
+      throw err;
+    }
+
+    const invoiceNumber = await generateNextInvoiceNumber(numberPrefix, numberDate, tx);
+    const createdInvoice = await tx.invoices.create({
+      data: {
+        ...invoiceData,
+        invoice_number: invoiceNumber
+      },
+      ...(include ? { include } : {})
+    });
+
+    await tx.operational_logs.updateMany({
+      where: { id: { in: ids } },
+      data: { invoice_id: createdInvoice.id }
+    });
+
+    return createdInvoice;
+  });
+};
 
 exports.getAllInvoices = async (user = null) => {
   const allInvoices = await prisma.invoices.findMany({
@@ -102,26 +160,25 @@ const findExistingInvoice = async (contract, isPeriodic) => {
     });
   }
 
-  // For periodic, just ensure we don't generate multiple invoices on the EXACT same day for the same contract
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
+  // For periodic, just ensure we don't generate multiple invoices on the EXACT same day (WIT) for the same contract
+  const todayWitStart = getWitDateParts(new Date()).startOfDayUtc;
   return await prisma.invoices.findFirst({
     where: { 
       contract_id: contract.id,
-      created_at: { gte: today }
+      created_at: { gte: todayWitStart }
     }
   });
 };
 
-const createRoomRentalUpfrontInvoice = async (contract, year, month) => {
+const isPaidStatus = (status) => ['paid', 'lunas'].includes((status || '').trim().toLowerCase());
+
+const createRoomRentalUpfrontInvoice = async (contract, year, month, today = new Date()) => {
   let calculatedAmount = Number(contract.total_amount) || 0;
   if (contract.deposit_jaminan) {
     calculatedAmount += Number(contract.deposit_jaminan);
   }
 
-  const count = await prisma.invoices.count();
-  const seq = String(count + 1).padStart(3, '0');
-  const invoiceNumber = `SKRD/${year}/${month}/${seq}`;
+  const invoiceNumber = await generateNextInvoiceNumber('SKRD', today);
 
   // Tanggal jatuh tempo penetapan SKRD: 30 hari kalender sejak penetapan diawal
   const dueDate = new Date();
@@ -151,7 +208,7 @@ const createRoomRentalUpfrontInvoice = async (contract, year, month) => {
   });
 };
 
-const createMonthlyInvoices = async (contract, year, month) => {
+const createMonthlyInvoices = async (contract, year, month, today = new Date()) => {
   let calculatedAmount = Number(contract.total_amount) || 0;
   const start = new Date(contract.start_date);
   const end = new Date(contract.end_date);
@@ -161,7 +218,6 @@ const createMonthlyInvoices = async (contract, year, month) => {
   if (months <= 0) months = 1; 
   calculatedAmount /= months;
 
-  const count = await prisma.invoices.count();
   const invoicesToCreate = [];
   const invType = contract.jenis_pemanfaatan?.includes('Ruangan') || contract.contract_number?.includes('PKS-RG') 
     ? 'Sewa Ruangan' 
@@ -173,9 +229,8 @@ const createMonthlyInvoices = async (contract, year, month) => {
     dueDate.setMonth(dueDate.getMonth() + i);
     dueDate.setDate(dueDate.getDate() + 14); // 14 days after start of that month
 
-    // Invoice number
-    const seq = String(count + i + 1).padStart(3, '0');
-    const invNumber = `SKRD/${year}/${month}/${seq}`;
+    // Invoice number (atomik per invoice)
+    const invNumber = await generateNextInvoiceNumber('SKRD', today);
 
     const status = i === 0 ? 'Unpaid' : 'Scheduled';
     let amount = calculatedAmount;
@@ -207,7 +262,7 @@ const createMonthlyInvoices = async (contract, year, month) => {
   });
 };
 
-const createSingleInvoice = async (contract, year, month, isPeriodic) => {
+const createSingleInvoice = async (contract, year, month, isPeriodic, today = new Date()) => {
   let calculatedAmount = Number(contract.total_amount) || 0;
   if (contract.periode_pembayaran === 'Tahunan' && contract.start_date && contract.end_date) {
     const start = new Date(contract.start_date);
@@ -221,9 +276,7 @@ const createSingleInvoice = async (contract, year, month, isPeriodic) => {
     calculatedAmount += Number(contract.deposit_jaminan);
   }
 
-  const count = await prisma.invoices.count();
-  const seq = String(count + 1).padStart(3, '0');
-  const invoiceNumber = `SKRD/${year}/${month}/${seq}`;
+  const invoiceNumber = await generateNextInvoiceNumber('SKRD', today);
   
   const dueDate = new Date();
   dueDate.setDate(dueDate.getDate() + 14);
@@ -298,6 +351,13 @@ exports.uploadReceipt = async (id, filename, method, amount = null, notes = null
     throw new Error('Tagihan tidak ditemukan');
   }
 
+  const invStatus = (invoice.status || '').toLowerCase();
+  if (['paid', 'lunas', 'cancelled', 'dibatalkan'].includes(invStatus)) {
+    const err = new Error(`Bukti pembayaran tidak dapat diunggah untuk tagihan berstatus ${invoice.status}`);
+    err.statusCode = 400;
+    throw err;
+  }
+
   const currentPaid = Number(invoice.paid_amount || 0);
   const totalDue = Number(invoice.amount) + Number(invoice.penalty_amount || 0);
   const remainingDue = Math.max(0, totalDue - currentPaid);
@@ -366,151 +426,262 @@ exports.uploadReceipt = async (id, filename, method, amount = null, notes = null
 
 exports.verifyPayment = async (id, payload = {}, verifierId = null) => {
   const invoiceId = Number.parseInt(id, 10);
-  const invoice = await prisma.invoices.findUnique({
-    where: { id: invoiceId },
-    include: {
-      invoice_payments: {
-        where: { status: 'Pending' },
-        orderBy: { created_at: 'desc' },
-        take: 1
-      },
-      warnings: true
-    }
-  });
-
-  if (!invoice) {
-    throw new Error('Tagihan tidak ditemukan');
+  if (!Number.isInteger(invoiceId) || invoiceId <= 0) {
+    const err = new Error('ID tagihan tidak valid');
+    err.statusCode = 400;
+    throw err;
   }
 
-  const pendingPayment = invoice.invoice_payments?.[0];
-  const oldPaid = Number(invoice.paid_amount || 0);
-  const totalObligation = Number(invoice.amount) + Number(invoice.penalty_amount || 0);
-
-  // Ambil nominal yang dibayarkan pada transaksi ini
-  const paymentAmount = payload.amount_paid !== undefined && payload.amount_paid !== null && Number(payload.amount_paid) > 0
-    ? Number(payload.amount_paid)
-    : (pendingPayment ? Number(pendingPayment.amount) : Math.max(0, totalObligation - oldPaid));
-
-  const newPaidAmount = oldPaid + paymentAmount;
-  const remainingObligation = Math.max(0, totalObligation - newPaidAmount);
-
-  // Update status payment di invoice_payments
-  if (pendingPayment) {
-    await prisma.invoice_payments.update({
-      where: { id: pendingPayment.id },
-      data: {
-        amount: paymentAmount,
-        status: 'Verified',
-        verified_by_id: verifierId ? Number(verifierId) : null,
-        verified_at: new Date(),
-        notes: payload.notes || pendingPayment.notes
-      }
-    });
-  } else {
-    await prisma.invoice_payments.create({
-      data: {
-        invoice_id: invoiceId,
-        amount: paymentAmount,
-        payment_method: payload.payment_method || invoice.payment_method || 'Kas Daerah',
-        payment_receipt: invoice.payment_receipt,
-        status: 'Verified',
-        verified_by_id: verifierId ? Number(verifierId) : null,
-        verified_at: new Date(),
-        notes: payload.notes || 'Pembayaran diverifikasi langsung oleh petugas dinas'
-      }
-    });
+  let explicitAmount = null;
+  if (payload.amount_paid !== undefined && payload.amount_paid !== null && payload.amount_paid !== '') {
+    const parsedAmount = Number(payload.amount_paid);
+    if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
+      const err = new Error('Nominal pembayaran harus berupa angka positif lebih dari 0');
+      err.statusCode = 400;
+      throw err;
+    }
+    explicitAmount = parsedAmount;
   }
 
-  // Tentukan status akhir invoice sesuai Perbup Mimika 25/2024:
-  const isFullyPaid = remainingObligation <= 0;
-  const newStatus = isFullyPaid ? 'Paid' : 'Partially Paid';
-
-  const updatedInvoice = await prisma.invoices.update({
-    where: { id: invoiceId },
-    data: {
-      status: newStatus,
-      paid_amount: newPaidAmount,
-      payment_date: new Date(),
-      payment_method: payload.payment_method || invoice.payment_method
-    },
-    include: {
-      invoice_payments: {
-        orderBy: { created_at: 'desc' }
-      },
-      warnings: true,
-      contracts: true,
-      tenants: true
-    }
-  });
-
-  if (isFullyPaid) {
-    // 1. Tandai seluruh surat peringatan / STRD terkait invoice ini menjadi Resolved / Lunas
-    await prisma.warnings.updateMany({
-      where: { invoice_id: invoiceId },
-      data: { status: 'Resolved' }
-    });
-
-    // 2. Jika tenant sudah tidak memiliki tunggakan/STRD aktif lain, pulihkan status pembayaran
-    const remainingOverdue = await prisma.invoices.count({
-      where: {
-        tenant_id: invoice.tenant_id,
-        status: { in: ['Unpaid', 'Overdue', 'Partially Paid'] },
-        id: { not: invoiceId }
+  return await prisma.$transaction(async (tx) => {
+    const invoice = await tx.invoices.findUnique({
+      where: { id: invoiceId },
+      include: {
+        invoice_payments: {
+          where: { status: 'Pending' },
+          orderBy: { created_at: 'desc' },
+          take: 1
+        },
+        warnings: true
       }
     });
-    if (remainingOverdue === 0) {
-      await prisma.tenants.update({
-        where: { id: invoice.tenant_id },
-        data: { status_pembayaran: 'Current' }
-      });
+
+    if (!invoice) {
+      const err = new Error('Tagihan tidak ditemukan');
+      err.statusCode = 404;
+      throw err;
     }
 
-    // 3. Activate contract when paid (jika terikat kontrak PKS)
-    if (invoice.contract_id) {
-      const updatedContract = await prisma.contracts.update({
-        where: { id: invoice.contract_id },
-        data: { status: 'Aktif' },
-        include: {
-          rental_applications: true
-        }
-      });
-
-      // Link aircrafts to the asset if applicable
-      if (updatedContract.rental_applications?.specific_needs) {
-        const specificNeeds = updatedContract.rental_applications.specific_needs;
-        if (Array.isArray(specificNeeds.aircraft_ids) && specificNeeds.aircraft_ids.length > 0) {
-          const aircraftIds = specificNeeds.aircraft_ids.map(aid => Number.parseInt(aid, 10));
-          await prisma.aircrafts.updateMany({
-            where: { id: { in: aircraftIds } },
-            data: { 
-              asset_id: updatedContract.asset_id,
-              status: 'In Use' 
-            }
-          });
-        }
-      }
+    const invStatus = (invoice.status || '').toLowerCase();
+    if (['paid', 'lunas', 'cancelled', 'dibatalkan'].includes(invStatus)) {
+      const err = new Error(`Pembayaran tidak dapat diverifikasi untuk tagihan berstatus ${invoice.status}`);
+      err.statusCode = 400;
+      throw err;
     }
-  } else {
-    // JIKA SISA / KURANG DIBAYAR (PARTIALLY PAID / SISA TAGIHAN STRD):
-    // 1. Status pembayaran tenant tetap 'Restricted' (pembatasan hak pemanfaatan aset / layanan)
-    await prisma.tenants.update({
-      where: { id: invoice.tenant_id },
-      data: { status_pembayaran: 'Restricted' }
-    });
 
-    // 2. Update pesan catatan pada STRD warning terkait mutasi pembayaran
-    const strdWarning = invoice.warnings?.find(w => (w.type || '').toUpperCase().includes('STRD'));
-    if (strdWarning) {
-      await prisma.warnings.update({
-        where: { id: strdWarning.id },
+    const pendingPayment = invoice.invoice_payments?.[0];
+    const oldPaidCents = Math.round(Number(invoice.paid_amount || 0) * 100);
+    const totalObligationCents = Math.round((Number(invoice.amount) + Number(invoice.penalty_amount || 0)) * 100);
+    const remainingBeforeCents = Math.max(0, totalObligationCents - oldPaidCents);
+
+    if (remainingBeforeCents <= 0) {
+      const err = new Error('Tagihan ini tidak memiliki sisa kewajiban yang perlu diverifikasi.');
+      err.statusCode = 400;
+      throw err;
+    }
+
+    const paymentAmountCents = explicitAmount !== null
+      ? Math.round(explicitAmount * 100)
+      : (pendingPayment ? Math.round(Number(pendingPayment.amount) * 100) : remainingBeforeCents);
+
+    if (paymentAmountCents <= 0) {
+      const err = new Error('Nominal pembayaran harus lebih dari 0');
+      err.statusCode = 400;
+      throw err;
+    }
+
+    if (paymentAmountCents > remainingBeforeCents) {
+      const err = new Error(
+        `Nominal pembayaran (Rp${(paymentAmountCents / 100).toLocaleString('id-ID')}) melebihi sisa kewajiban tagihan (Rp${(remainingBeforeCents / 100).toLocaleString('id-ID')}).`
+      );
+      err.statusCode = 400;
+      throw err;
+    }
+
+    const paymentAmount = paymentAmountCents / 100;
+    const newPaidAmountCents = oldPaidCents + paymentAmountCents;
+    const remainingObligationCents = Math.max(0, totalObligationCents - newPaidAmountCents);
+    const newPaidAmount = newPaidAmountCents / 100;
+    const remainingObligation = remainingObligationCents / 100;
+
+    // Tentukan status akhir invoice sesuai Perbup Mimika 25/2024:
+    const isFullyPaid = remainingObligationCents <= 0;
+    const newStatus = isFullyPaid ? 'Paid' : 'Partially Paid';
+
+    // Kunci atomik pada payment Pending atau pada baris invoice agar tidak double-counting saat concurrent
+    if (pendingPayment) {
+      const claimed = await tx.invoice_payments.updateMany({
+        where: { id: pendingPayment.id, status: 'Pending' },
         data: {
-          message: `STRD No. ${strdWarning.warning_number}: Telah diterima setoran sebagian sebesar Rp${paymentAmount.toLocaleString('id-ID')}. Sisa retribusi terutang kurang dibayar sebesar Rp${remainingObligation.toLocaleString('id-ID')}. Sanksi bunga administrasi 1% per bulan tetap berjalan pada sisa kewajiban.`
+          amount: paymentAmount,
+          status: 'Verified',
+          verified_by_id: verifierId ? Number(verifierId) : null,
+          verified_at: new Date(),
+          notes: payload.notes || pendingPayment.notes
+        }
+      });
+      if (claimed.count === 0) {
+        const err = new Error('Pembayaran ini sudah diverifikasi oleh petugas lain.');
+        err.statusCode = 409;
+        throw err;
+      }
+
+      await tx.invoices.update({
+        where: { id: invoiceId },
+        data: {
+          status: newStatus,
+          paid_amount: newPaidAmount,
+          payment_date: new Date(),
+          payment_method: payload.payment_method || invoice.payment_method
+        }
+      });
+    } else {
+      const claimedInvoice = await tx.invoices.updateMany({
+        where: {
+          id: invoiceId,
+          status: invoice.status,
+          paid_amount: invoice.paid_amount
+        },
+        data: {
+          status: newStatus,
+          paid_amount: newPaidAmount,
+          payment_date: new Date(),
+          payment_method: payload.payment_method || invoice.payment_method
+        }
+      });
+      if (claimedInvoice.count === 0) {
+        const err = new Error('Status tagihan berubah saat verifikasi. Silakan muat ulang dan coba lagi.');
+        err.statusCode = 409;
+        throw err;
+      }
+
+      await tx.invoice_payments.create({
+        data: {
+          invoice_id: invoiceId,
+          amount: paymentAmount,
+          payment_method: payload.payment_method || invoice.payment_method || 'Kas Daerah',
+          payment_receipt: invoice.payment_receipt,
+          status: 'Verified',
+          verified_by_id: verifierId ? Number(verifierId) : null,
+          verified_at: new Date(),
+          notes: payload.notes || 'Pembayaran diverifikasi langsung oleh petugas dinas'
         }
       });
     }
-  }
 
-  return updatedInvoice;
+    if (isFullyPaid) {
+      // 1. Tandai seluruh surat peringatan / STRD terkait invoice ini menjadi Resolved / Lunas
+      await tx.warnings.updateMany({
+        where: { invoice_id: invoiceId },
+        data: { status: 'Resolved' }
+      });
+
+      // 2. Jika tenant sudah tidak memiliki tunggakan/STRD aktif lain, pulihkan status pembayaran
+      const remainingOverdue = await tx.invoices.count({
+        where: {
+          tenant_id: invoice.tenant_id,
+          status: { in: ['Unpaid', 'Overdue', 'Partially Paid', 'Pending Verification'] },
+          id: { not: invoiceId }
+        }
+      });
+      if (remainingOverdue === 0) {
+        await tx.tenants.update({
+          where: { id: invoice.tenant_id },
+          data: { status_pembayaran: 'Current' }
+        });
+      }
+
+      // 3. Activate contract when paid (jika terikat kontrak PKS dan belum terminal)
+      if (invoice.contract_id) {
+        const existingContract = await tx.contracts.findUnique({
+          where: { id: invoice.contract_id },
+          include: { rental_applications: true }
+        });
+
+        const terminalContractStatuses = ['Expired', 'Terminated', 'Dibatalkan', 'Rejected', 'Ditolak', 'Selesai'];
+        if (existingContract && !terminalContractStatuses.includes(existingContract.status)) {
+          const updatedContract = await tx.contracts.update({
+            where: { id: invoice.contract_id },
+            data: { status: 'Aktif' },
+            include: { rental_applications: true }
+          });
+
+          const linkedApps = Array.isArray(updatedContract.rental_applications)
+            ? updatedContract.rental_applications
+            : [];
+
+          // Link aircrafts to the asset across all linked applications
+          const aircraftIds = linkedApps
+            .flatMap((app) => (Array.isArray(app.specific_needs?.aircraft_ids) ? app.specific_needs.aircraft_ids : []))
+            .map((aid) => Number.parseInt(aid, 10))
+            .filter(Number.isFinite);
+
+          if (aircraftIds.length > 0 && updatedContract.asset_id) {
+            await tx.aircrafts.updateMany({
+              where: {
+                id: { in: aircraftIds },
+                tenant_id: invoice.tenant_id
+              },
+              data: {
+                asset_id: updatedContract.asset_id,
+                status: 'In Use'
+              }
+            });
+          }
+
+          // Sinkronisasi status rental_applications yang masih menunggu pembayaran/aktivasi menjadi 'Aktif'
+          const activatableAppStatuses = [
+            'Menunggu Pembayaran',
+            'Surat Disetujui',
+            'Draft Kontrak',
+            'Menunggu TTD Tenant',
+            'Menunggu TTD Kontrak Payung',
+            'Signed'
+          ];
+          const appIdsToActivate = linkedApps
+            .filter((app) => activatableAppStatuses.includes(app.status))
+            .map((app) => app.id);
+
+          if (appIdsToActivate.length > 0) {
+            await tx.rental_applications.updateMany({
+              where: { id: { in: appIdsToActivate } },
+              data: { status: 'Aktif' }
+            });
+          }
+        }
+      }
+    } else {
+      // JIKA SISA / KURANG DIBAYAR (PARTIALLY PAID / SISA TAGIHAN STRD):
+      // 1. Status pembayaran tenant tetap 'Restricted' (pembatasan hak pemanfaatan aset / layanan)
+      await tx.tenants.update({
+        where: { id: invoice.tenant_id },
+        data: { status_pembayaran: 'Restricted' }
+      });
+
+      // 2. Update pesan catatan pada STRD warning terkait mutasi pembayaran
+      const strdWarning = invoice.warnings?.find(w => (w.type || '').toUpperCase().includes('STRD'));
+      if (strdWarning) {
+        await tx.warnings.update({
+          where: { id: strdWarning.id },
+          data: {
+            message: `STRD No. ${strdWarning.warning_number}: Telah diterima setoran sebagian sebesar Rp${paymentAmount.toLocaleString('id-ID')}. Sisa retribusi terutang kurang dibayar sebesar Rp${remainingObligation.toLocaleString('id-ID')}. Sanksi bunga administrasi 1% per bulan tetap berjalan pada sisa kewajiban.`
+          }
+        });
+      }
+    }
+
+    return await tx.invoices.findUnique({
+      where: { id: invoiceId },
+      include: {
+        invoice_payments: {
+          orderBy: { created_at: 'desc' }
+        },
+        warnings: true,
+        contracts: true,
+        tenants: true
+      }
+    });
+  });
 };
 
 exports.rejectPayment = async (id, reason = 'Bukti pembayaran tidak valid') => {
@@ -584,34 +755,21 @@ exports.generateOverstaySkrd = async (logId) => {
   const overstayAmount = dailyRate * log.overstay_days * Number(contract.luas || 1);
 
   const today = new Date();
-  const year = today.getFullYear();
-  const month = String(today.getMonth() + 1).padStart(2, '0');
-  const count = await prisma.invoices.count();
-  const seq = String(count + 1).padStart(3, '0');
-  const invoiceNumber = `SKRD-OVS/${year}/${month}/${seq}`;
-  
   const dueDate = new Date();
   dueDate.setDate(dueDate.getDate() + 14);
 
-  // Use transaction to ensure both invoice creation and log update succeed
-  const [invoice] = await prisma.$transaction([
-    prisma.invoices.create({
-      data: {
-        invoice_number: invoiceNumber,
-        contract_id: contract.id,
-        tenant_id: log.tenant_id,
-        amount: overstayAmount,
-        due_date: dueDate,
-        status: 'Unpaid'
-      }
-    }),
-    prisma.operational_logs.update({
-      where: { id: log.id },
-      data: { billing_status: 'Billed' }
-    })
-  ]);
-
-  return invoice;
+  return await createInvoiceAndClaimLogs({
+    logIds: [log.id],
+    numberPrefix: 'SKRD-OVS',
+    numberDate: today,
+    invoiceData: {
+      contract_id: contract.id,
+      tenant_id: log.tenant_id,
+      amount: overstayAmount,
+      due_date: dueDate,
+      status: 'Unpaid'
+    }
+  });
 };
 
 // =========================================================================
@@ -636,8 +794,16 @@ const calculateHanggarLogDetails = async (log) => {
   const exitMidnight = new Date(exitDate.getFullYear(), exitDate.getMonth(), exitDate.getDate()).getTime();
   const calendarDays = Math.max(0, Math.round((exitMidnight - entryMidnight) / (1000 * 60 * 60 * 24)));
 
-  // Durasi malam inap aktual (minimal 1 malam):
-  const calculatedNights = Math.max(1, verifiedNights, calendarDays);
+  // Jika sudah checkout di hari yang sama sebelum jam 17:00 WIT (is_overnight = false),
+  // tidak dihitung menginap (0 malam, Rp 0). Jika menginap atau belum checkout, minimal 1 malam.
+  const isSameDayNonOvernight =
+    Boolean(log.exit_time) &&
+    log.is_overnight === false &&
+    verifiedNights === 0 &&
+    calendarDays === 0;
+  const calculatedNights = isSameDayNonOvernight
+    ? 0
+    : Math.max(1, verifiedNights, calendarDays);
 
   // 2. Cari Master Tarif berdasarkan Nomor Registrasi & Tipe Armada
   const aircraft = await prisma.aircrafts.findUnique({
@@ -657,12 +823,7 @@ const calculateHanggarLogDetails = async (log) => {
   let ratePerNight = 3500000; // default standar hanggar
   let tariffCode = 'TRF-HGR-STD';
 
-  if (aircraft?.aircraft_types?.master_tariffs && aircraft.aircraft_types.master_tariffs.length > 0) {
-    const mt = aircraft.aircraft_types.master_tariffs[0];
-    ratePerNight = Number(mt.tarif);
-    tariffCode = mt.kode_tarif;
-    aircraftTypeStr = mt.objek || aircraftTypeStr;
-  } else if (log.parking_location === 'Apron') {
+  if ((log.parking_location || '').toLowerCase().includes('apron')) {
     const apronTariff = await prisma.master_tariffs.findFirst({
       where: { jenis_layanan: 'Sewa Apron', status: 'Active' }
     });
@@ -670,7 +831,16 @@ const calculateHanggarLogDetails = async (log) => {
       ratePerNight = Number(apronTariff.tarif);
       tariffCode = apronTariff.kode_tarif;
       aircraftTypeStr = 'Parkir Apron';
+    } else {
+      ratePerNight = 2000000;
+      tariffCode = 'TRF-APRON-ALL';
+      aircraftTypeStr = 'Parkir Apron';
     }
+  } else if (aircraft?.aircraft_types?.master_tariffs && aircraft.aircraft_types.master_tariffs.length > 0) {
+    const mt = aircraft.aircraft_types.master_tariffs[0];
+    ratePerNight = Number(mt.tarif);
+    tariffCode = mt.kode_tarif;
+    aircraftTypeStr = mt.objek || aircraftTypeStr;
   }
 
   const subtotal = calculatedNights * ratePerNight;
@@ -715,9 +885,7 @@ exports.getUnbilledHanggarLogs = async (filters = {}) => {
       where.entry_time.gte = new Date(filters.start_date);
     }
     if (filters.end_date) {
-      const end = new Date(filters.end_date);
-      end.setHours(23, 59, 59, 999);
-      where.entry_time.lte = end;
+      where.entry_time.lte = getWitDateParts(filters.end_date).endOfDayUtc;
     }
   }
 
@@ -754,19 +922,30 @@ exports.generateHanggarCheckoutInvoice = async (logId, customRate) => {
   if (log.billing_status === 'Billed') throw new Error('Log pesawat ini sudah memiliki tagihan SKRD');
 
   const calc = await calculateHanggarLogDetails(log);
-  const effectiveRate = customRate ? Number(customRate) : calc.rate_per_night;
+  let effectiveRate = calc.rate_per_night;
+  if (customRate !== undefined && customRate !== null && customRate !== '') {
+    const parsedCustom = Number(customRate);
+    if (!Number.isFinite(parsedCustom) || parsedCustom <= 0) {
+      const err = new Error('Tarif kustom harus berupa angka positif lebih dari 0');
+      err.statusCode = 400;
+      throw err;
+    }
+    effectiveRate = parsedCustom;
+  }
   const totalAmount = calc.total_nights * effectiveRate;
 
   const today = new Date();
-  const year = today.getFullYear();
-  const month = String(today.getMonth() + 1).padStart(2, '0');
-  const count = await prisma.invoices.count();
-  const seq = String(count + 1).padStart(3, '0');
   const isEmergency = log.contracts?.contract_type === 'PKS Pendaratan Darurat';
+  if (!isEmergency && totalAmount <= 0) {
+    const err = new Error('Pesawat keluar di hari yang sama sebelum pukul 17:00 WIT (0 malam / Rp 0), sehingga tidak perlu diterbitkan e-SKRD.');
+    err.statusCode = 400;
+    throw err;
+  }
   const emergencyPaymentToken = isEmergency ? crypto.randomBytes(24).toString('hex') : null;
   const invoicePrefix = isEmergency ? 'SKRD-EMG' : 'SKRD-HGR';
-  const invoiceType = isEmergency ? 'Pendaratan Darurat' : (log.parking_location === 'Apron' ? 'Sewa Apron' : 'Sewa Hanggar');
-  const invoiceNumber = `${invoicePrefix}/${year}/${month}/${seq}`;
+  const invoiceType = isEmergency
+    ? 'Pendaratan Darurat'
+    : ((log.parking_location || '').toLowerCase().includes('apron') ? 'Sewa Apron' : 'Sewa Hanggar');
 
   // Jatuh tempo standar 30 hari kalender
   const dueDate = new Date();
@@ -786,7 +965,7 @@ exports.generateHanggarCheckoutInvoice = async (logId, customRate) => {
     const activePayung = await prisma.contracts.findFirst({
       where: {
         tenant_id: log.tenant_id,
-        contract_type: 'Payung',
+        contract_type: { contains: 'Payung', mode: 'insensitive' },
         status: { in: ['Aktif', 'Active'] }
       },
       orderBy: { id: 'desc' }
@@ -794,43 +973,33 @@ exports.generateHanggarCheckoutInvoice = async (logId, customRate) => {
     if (activePayung) contractId = activePayung.id;
   }
 
-  const [newInvoice] = await prisma.$transaction([
-    prisma.invoices.create({
-      data: {
-        invoice_number: invoiceNumber,
-        contract_id: contractId,
-        tenant_id: log.tenant_id,
-        invoice_type: invoiceType,
-        amount: totalAmount,
-        due_date: dueDate,
-        status: 'Unpaid',
-        details: [detailItem]
-      },
-      include: {
-        tenants: true,
-        contracts: true
-      }
-    }),
-    prisma.operational_logs.update({
-      where: { id: log.id },
-      data: {
-        billing_status: 'Billed',
-        amount: totalAmount,
-        exit_time: log.exit_time || new Date()
-      }
-    })
-  ]);
-
-  await prisma.operational_logs.update({
-    where: { id: log.id },
-    data: { invoice_id: newInvoice.id }
+  const effectiveExitTime = log.exit_time || new Date();
+  const newInvoice = await createInvoiceAndClaimLogs({
+    logIds: [log.id],
+    numberPrefix: invoicePrefix,
+    numberDate: today,
+    invoiceData: {
+      contract_id: contractId,
+      tenant_id: log.tenant_id,
+      invoice_type: invoiceType,
+      amount: totalAmount,
+      due_date: dueDate,
+      status: 'Unpaid',
+      details: [detailItem]
+    },
+    include: {
+      tenants: true,
+      contracts: true
+    },
+    extraLogData: {
+      amount: totalAmount,
+      exit_time: effectiveExitTime
+    }
   });
 
   // Kirim email tagihan SKRD khusus untuk pendaratan darurat
   if (isEmergency && emergencyPaymentToken) {
-    const fasilitas = typeof log.contracts?.fasilitas === 'string'
-      ? JSON.parse(log.contracts.fasilitas)
-      : (log.contracts?.fasilitas || {});
+    const fasilitas = safeJsonParse(log.contracts?.fasilitas, {});
     const targetEmail = fasilitas?.pic_email || log.tenants?.email;
     if (targetEmail && !targetEmail.includes('@emergency.bandara-timika.id')) {
       const frontendUrl = process.env.FRONTEND_URL || 'http://localhost:3000';
@@ -897,9 +1066,12 @@ exports.generateHanggarPeriodicInvoice = async (payload) => {
   const today = new Date();
   const year = today.getFullYear();
   const month = String(today.getMonth() + 1).padStart(2, '0');
-  const count = await prisma.invoices.count();
-  const seq = String(count + 1).padStart(3, '0');
-  const invoiceNumber = `SKRD-HGR/${year}/${month}/${seq}`;
+
+  const hasHanggar = logs.some(l => (l.parking_location || '').toLowerCase().includes('hanggar'));
+  const hasApron = logs.some(l => (l.parking_location || '').toLowerCase().includes('apron'));
+  const resolvedInvoiceType = hasHanggar && hasApron
+    ? 'Sewa Hanggar & Apron'
+    : (hasApron && !hasHanggar ? 'Sewa Apron' : 'Sewa Hanggar');
 
   // Jatuh tempo standar 30 hari kalender
   const dueDate = new Date();
@@ -909,7 +1081,7 @@ exports.generateHanggarPeriodicInvoice = async (payload) => {
   const activePayung = await prisma.contracts.findFirst({
     where: {
       tenant_id: tenantIdInt,
-      contract_type: 'Payung',
+      contract_type: { contains: 'Payung', mode: 'insensitive' },
       status: { in: ['Aktif', 'Active'] }
     },
     orderBy: { id: 'desc' }
@@ -917,37 +1089,24 @@ exports.generateHanggarPeriodicInvoice = async (payload) => {
 
   const contractId = activePayung ? activePayung.id : (logs[0]?.contract_id || null);
 
-  const [newInvoice] = await prisma.$transaction([
-    prisma.invoices.create({
-      data: {
-        invoice_number: invoiceNumber,
-        contract_id: contractId,
-        tenant_id: tenantIdInt,
-        invoice_type: 'Sewa Hanggar',
-        amount: grandTotal,
-        due_date: dueDate,
-        status: 'Unpaid',
-        details: detailsList
-      },
-      include: {
-        tenants: true,
-        contracts: true
-      }
-    }),
-    prisma.operational_logs.updateMany({
-      where: { id: { in: logs.map(l => l.id) } },
-      data: {
-        billing_status: 'Billed'
-      }
-    })
-  ]);
-
-  await prisma.operational_logs.updateMany({
-    where: { id: { in: logs.map(l => l.id) } },
-    data: { invoice_id: newInvoice.id }
+  return await createInvoiceAndClaimLogs({
+    logIds: logs.map((l) => l.id),
+    numberPrefix: 'SKRD-HGR',
+    numberDate: today,
+    invoiceData: {
+      contract_id: contractId,
+      tenant_id: tenantIdInt,
+      invoice_type: resolvedInvoiceType,
+      amount: grandTotal,
+      due_date: dueDate,
+      status: 'Unpaid',
+      details: detailsList
+    },
+    include: {
+      tenants: true,
+      contracts: true
+    }
   });
-
-  return newInvoice;
 };
 
 /**
@@ -970,7 +1129,7 @@ exports.generatePenaltyInvoice = async (principalInvoiceId, dinasUserId, payload
     throw new Error('SKRD Pokok tidak ditemukan');
   }
 
-  if (principalInvoice.status === 'Paid') {
+  if (isPaidStatus(principalInvoice.status)) {
     throw new Error('SKRD Pokok ini sudah Lunas, tidak dapat dikenakan SKRD Denda');
   }
 
@@ -987,29 +1146,43 @@ exports.generatePenaltyInvoice = async (principalInvoiceId, dinasUserId, payload
   const overdueDays = Math.max(0, Math.floor(diffTime / (1000 * 60 * 60 * 24)));
 
   if (overdueDays <= 0) {
-    throw new Error(`SKRD ini belum melewati tanggal jatuh tempo (${dueDate.toLocaleDateString('id-ID')}). SKRD Denda hanya dapat diterbitkan untuk tagihan yang telah lewat jatuh tempo.`);
+    throw new Error(`SKRD ini belum melewati tanggal jatuh tempo (${dueDate.toLocaleDateString('id-ID', { timeZone: 'Asia/Jayapura' })}). SKRD Denda hanya dapat diterbitkan untuk tagihan yang telah lewat jatuh tempo.`);
   }
 
   // Hitung jumlah bulan keterlambatan (pembulatan ke atas per bulan kalender sesuai PP/Perda Retribusi Daerah)
   const monthsOverdue = Math.max(1, Math.ceil(overdueDays / 30));
-  const ratePct = payload.rate_percent_per_month ? Number(payload.rate_percent_per_month) : 1; // 1% per bulan
+  const ratePct = payload.rate_percent_per_month !== undefined && payload.rate_percent_per_month !== ''
+    ? Number(payload.rate_percent_per_month)
+    : 1; // 1% per bulan
+  if (!Number.isFinite(ratePct) || ratePct <= 0) {
+    const err = new Error('Persentase denda per bulan harus lebih dari 0');
+    err.statusCode = 400;
+    throw err;
+  }
   const principalAmount = Number(principalInvoice.amount);
   
   // Custom penalty amount or auto 1% per month
   const calculatedPenalty = Math.round(principalAmount * (ratePct / 100) * monthsOverdue);
-  const penaltyAmount = payload.custom_amount ? Number(payload.custom_amount) : calculatedPenalty;
+  let penaltyAmount = calculatedPenalty;
+  if (payload.custom_amount !== undefined && payload.custom_amount !== null && payload.custom_amount !== '') {
+    const parsedPenalty = Number(payload.custom_amount);
+    if (!Number.isFinite(parsedPenalty) || parsedPenalty <= 0) {
+      const err = new Error('Nominal denda kustom harus berupa angka positif lebih dari 0');
+      err.statusCode = 400;
+      throw err;
+    }
+    penaltyAmount = parsedPenalty;
+  }
 
   const year = today.getFullYear();
   const month = String(today.getMonth() + 1).padStart(2, '0');
-  const count = await prisma.invoices.count();
-  const seq = String(count + 1).padStart(3, '0');
-  const invoiceNumber = `SKRD-DND/${year}/${month}/${seq}`;
+  const invoiceNumber = await generateNextInvoiceNumber('SKRD-DND', today);
 
   // Jatuh tempo SKRD denda 30 hari kalender
   const penaltyDueDate = new Date();
   penaltyDueDate.setDate(penaltyDueDate.getDate() + 30);
 
-  const referenceNote = payload.notes || `Denda atas keterlambatan pembayaran SKRD Nomor ${principalInvoice.invoice_number} tgl ${dueDate.toLocaleDateString('id-ID')}`;
+  const referenceNote = payload.notes || `Denda atas keterlambatan pembayaran SKRD Nomor ${principalInvoice.invoice_number} tgl ${dueDate.toLocaleDateString('id-ID', { timeZone: 'Asia/Jayapura' })}`;
 
   const penaltyDetails = {
     type: 'PENALTY_INVOICE',
@@ -1049,6 +1222,16 @@ exports.generatePenaltyInvoice = async (principalInvoiceId, dinasUserId, payload
  * Pembatalan SKRD (Slide 6 PPT)
  * Status SKRD diubah menjadi 'Cancelled' dengan catatan alasan pembatalan.
  */
+const normalizeInvoiceDetailsObject = (rawDetails) => {
+  if (Array.isArray(rawDetails)) {
+    return { items: rawDetails };
+  }
+  if (typeof rawDetails === 'object' && rawDetails !== null) {
+    return { ...rawDetails };
+  }
+  return {};
+};
+
 exports.cancelInvoice = async (invoiceId, dinasUserId, reason) => {
   const invId = Number.parseInt(invoiceId, 10);
   const invoice = await prisma.invoices.findUnique({
@@ -1059,11 +1242,15 @@ exports.cancelInvoice = async (invoiceId, dinasUserId, reason) => {
     throw new Error('Tagihan SKRD tidak ditemukan');
   }
 
-  if (invoice.status === 'Paid') {
+  if (isPaidStatus(invoice.status)) {
     throw new Error('SKRD yang sudah Lunas tidak dapat dibatalkan.');
   }
 
-  const existingDetails = typeof invoice.details === 'object' && invoice.details !== null ? invoice.details : {};
+  if (invoice.status === 'Cancelled') {
+    throw new Error('SKRD ini sudah berstatus Dibatalkan.');
+  }
+
+  const existingDetails = normalizeInvoiceDetailsObject(invoice.details);
   const updatedDetails = {
     ...existingDetails,
     cancellation: {
@@ -1073,16 +1260,29 @@ exports.cancelInvoice = async (invoiceId, dinasUserId, reason) => {
     }
   };
 
-  return await prisma.invoices.update({
-    where: { id: invId },
-    data: {
-      status: 'Cancelled',
-      details: updatedDetails
-    },
-    include: {
-      tenants: true,
-      contracts: true
-    }
+  return await prisma.$transaction(async (tx) => {
+    const cancelledInvoice = await tx.invoices.update({
+      where: { id: invId },
+      data: {
+        status: 'Cancelled',
+        details: updatedDetails
+      },
+      include: {
+        tenants: true,
+        contracts: true
+      }
+    });
+
+    // Kembalikan log operasional yang terikat invoice ini agar dapat ditagihkan ulang
+    await tx.operational_logs.updateMany({
+      where: { invoice_id: invId },
+      data: {
+        billing_status: 'Unbilled',
+        invoice_id: null
+      }
+    });
+
+    return cancelledInvoice;
   });
 };
 
@@ -1105,16 +1305,28 @@ exports.reissueCorrectedInvoice = async (invoiceId, dinasUserId, payload = {}) =
     throw new Error('Tagihan SKRD tidak ditemukan');
   }
 
-  if (oldInvoice.status === 'Paid') {
+  if (isPaidStatus(oldInvoice.status)) {
     throw new Error('SKRD yang sudah Lunas tidak dapat dikoreksi/dibatalkan.');
   }
 
+  if (oldInvoice.status === 'Cancelled') {
+    throw new Error('SKRD yang sudah dibatalkan tidak dapat diterbitkan ulang.');
+  }
+
   const reason = payload.reason || 'Koreksi administratif penetapan SKRD';
-  const newAmount = payload.new_amount ? Number(payload.new_amount) : Number(oldInvoice.amount);
+  let newAmount = Number(oldInvoice.amount);
+  if (payload.new_amount !== undefined && payload.new_amount !== null && payload.new_amount !== '') {
+    const parsedNewAmount = Number(payload.new_amount);
+    if (!Number.isFinite(parsedNewAmount) || parsedNewAmount <= 0) {
+      const err = new Error('Nominal SKRD pengganti harus berupa angka positif lebih dari 0');
+      err.statusCode = 400;
+      throw err;
+    }
+    newAmount = parsedNewAmount;
+  }
   const newDueDate = payload.new_due_date ? new Date(payload.new_due_date) : new Date(oldInvoice.due_date);
 
-  // 1. Batalkan SKRD Lama
-  const existingDetails = typeof oldInvoice.details === 'object' && oldInvoice.details !== null ? oldInvoice.details : {};
+  const existingDetails = normalizeInvoiceDetailsObject(oldInvoice.details);
   const updatedOldDetails = {
     ...existingDetails,
     cancellation: {
@@ -1125,114 +1337,192 @@ exports.reissueCorrectedInvoice = async (invoiceId, dinasUserId, payload = {}) =
     }
   };
 
-  await prisma.invoices.update({
-    where: { id: invId },
-    data: {
-      status: 'Cancelled',
-      details: updatedOldDetails
-    }
+  return await prisma.$transaction(async (tx) => {
+    // 1. Batalkan SKRD Lama
+    await tx.invoices.update({
+      where: { id: invId },
+      data: {
+        status: 'Cancelled',
+        details: updatedOldDetails
+      }
+    });
+
+    // 2. Generate Nomor SKRD Baru untuk Pengganti (Koreksi)
+    const today = new Date();
+    const year = today.getFullYear();
+    const month = String(today.getMonth() + 1).padStart(2, '0');
+    let prefix = 'SKRD-KOR';
+    if (oldInvoice.invoice_type === 'SKRD Denda') prefix = 'SKRD-DND-KOR';
+    const newInvoiceNumber = await generateNextInvoiceNumber(prefix, today, tx);
+
+    // 3. Simpan rincian koreksi di details SKRD baru
+    const newDetails = {
+      ...existingDetails,
+      correction: {
+        is_corrected_invoice: true,
+        corrected_from_invoice_id: oldInvoice.id,
+        corrected_from_invoice_number: oldInvoice.invoice_number,
+        correction_reason: reason,
+        reissued_at: new Date(),
+        reissued_by_dinas_id: Number.parseInt(dinasUserId, 10) || null,
+        original_amount: Number(oldInvoice.amount)
+      }
+    };
+
+    const newInvoice = await tx.invoices.create({
+      data: {
+        invoice_number: newInvoiceNumber,
+        contract_id: oldInvoice.contract_id,
+        tenant_id: oldInvoice.tenant_id,
+        invoice_type: oldInvoice.invoice_type || 'Sewa Hanggar',
+        amount: newAmount,
+        penalty_amount: 0,
+        due_date: newDueDate,
+        status: 'Unpaid',
+        details: newDetails
+      },
+      include: {
+        tenants: true,
+        contracts: true
+      }
+    });
+
+    // 4. Pindahkan referensi log operasional ke SKRD pengganti
+    await tx.operational_logs.updateMany({
+      where: { invoice_id: invId },
+      data: { invoice_id: newInvoice.id }
+    });
+
+    return newInvoice;
   });
-
-  // 2. Generate Nomor SKRD Baru untuk Pengganti (Koreksi)
-  const today = new Date();
-  const year = today.getFullYear();
-  const month = String(today.getMonth() + 1).padStart(2, '0');
-  const count = await prisma.invoices.count();
-  const seq = String(count + 1).padStart(3, '0');
-  
-  let prefix = 'SKRD-KOR';
-  if (oldInvoice.invoice_type === 'SKRD Denda') prefix = 'SKRD-DND-KOR';
-  const newInvoiceNumber = `${prefix}/${year}/${month}/${seq}`;
-
-  // 3. Simpan rincian koreksi di details SKRD baru
-  const newDetails = {
-    ...existingDetails,
-    correction: {
-      is_corrected_invoice: true,
-      corrected_from_invoice_id: oldInvoice.id,
-      corrected_from_invoice_number: oldInvoice.invoice_number,
-      correction_reason: reason,
-      reissued_at: new Date(),
-      reissued_by_dinas_id: Number.parseInt(dinasUserId, 10) || null,
-      original_amount: Number(oldInvoice.amount)
-    }
-  };
-
-  const newInvoice = await prisma.invoices.create({
-    data: {
-      invoice_number: newInvoiceNumber,
-      contract_id: oldInvoice.contract_id,
-      tenant_id: oldInvoice.tenant_id,
-      invoice_type: oldInvoice.invoice_type || 'Sewa Hanggar',
-      amount: newAmount,
-      penalty_amount: 0,
-      due_date: newDueDate,
-      status: 'Unpaid',
-      details: newDetails
-    },
-    include: {
-      tenants: true,
-      contracts: true
-    }
-  });
-
-  return newInvoice;
 };
 
 
+const safeJsonParse = (raw, fallback = []) => {
+  if (typeof raw !== 'string') return raw ?? fallback;
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return fallback;
+  }
+};
+
+const extractDetailItem = (rawDetails) => {
+  const parsed = safeJsonParse(rawDetails, []);
+  return Array.isArray(parsed) ? (parsed[0] || {}) : (parsed || {});
+};
+
 exports.getEmergencyInvoiceByToken = async (token) => {
-  if (!token) throw new Error('Token pembayaran tidak valid');
+  if (!token || typeof token !== 'string') {
+    const err = new Error('Token pembayaran tidak valid');
+    err.statusCode = 400;
+    throw err;
+  }
 
   const invoices = await prisma.invoices.findMany({
     where: {
       invoice_type: 'Pendaratan Darurat'
     },
-    include: {
-      contracts: {
-        include: {
-          assets: true,
-          tenants: true
+    select: {
+      id: true,
+      invoice_number: true,
+      invoice_type: true,
+      status: true,
+      amount: true,
+      penalty_amount: true,
+      paid_amount: true,
+      due_date: true,
+      payment_date: true,
+      payment_method: true,
+      details: true,
+      tenants: {
+        select: {
+          nama_perusahaan: true,
+          pic: true
         }
       },
-      tenants: true,
-      operational_logs: true
+      contracts: {
+        select: {
+          contract_number: true,
+          assets: {
+            select: {
+              jenis_aset: true,
+              nama_aset: true
+            }
+          }
+        }
+      }
     }
   });
 
-  const invoice = invoices.find(inv => {
-    const details = typeof inv.details === 'string' ? JSON.parse(inv.details) : (inv.details || []);
-    const detailItem = Array.isArray(details) ? details[0] : details;
+  const invoice = invoices.find((inv) => {
+    const detailItem = extractDetailItem(inv.details);
     return detailItem?.emergency_payment_token === token;
   });
 
   if (!invoice) {
-    throw new Error('Tagihan SKRD Pendaratan Darurat dengan tautan ini tidak ditemukan');
+    const err = new Error('Tagihan SKRD Pendaratan Darurat dengan tautan ini tidak ditemukan');
+    err.statusCode = 404;
+    throw err;
   }
 
-  const details = typeof invoice.details === 'string' ? JSON.parse(invoice.details) : (invoice.details || []);
-  const detailItem = Array.isArray(details) ? details[0] : details;
+  const detailItem = extractDetailItem(invoice.details);
+  const { emergency_payment_token: _hiddenToken, ...safeDetailItem } = detailItem;
 
   return {
-    ...invoice,
-    parsed_details: detailItem,
+    id: invoice.id,
+    invoice_number: invoice.invoice_number,
+    invoice_type: invoice.invoice_type,
+    status: invoice.status,
+    amount: invoice.amount,
+    penalty_amount: invoice.penalty_amount,
+    paid_amount: invoice.paid_amount,
+    due_date: invoice.due_date,
+    payment_date: invoice.payment_date,
+    payment_method: invoice.payment_method,
+    tenants: invoice.tenants,
+    contracts: invoice.contracts,
+    parsed_details: safeDetailItem,
     bank_account: {
       bank_name: 'Bank BPD Papua (Bank Papua)',
-      account_number: '100-01-000000-0',
+      account_number: '100-01-02-00045-8',
       account_holder: 'Bendahara Penerimaan Dishub Kab. Mimika'
     }
   };
 };
 
-exports.uploadEmergencyPaymentReceipt = async (token, file, body) => {
-  if (!token) throw new Error('Token pembayaran tidak valid');
-  if (!file) throw new Error('File bukti pembayaran wajib dilampirkan');
+exports.uploadEmergencyPaymentReceipt = async (token, file, body = {}) => {
+  if (!token || typeof token !== 'string') {
+    const err = new Error('Token pembayaran tidak valid');
+    err.statusCode = 400;
+    throw err;
+  }
+  if (!file) {
+    const err = new Error('File bukti pembayaran wajib dilampirkan');
+    err.statusCode = 400;
+    throw err;
+  }
 
-  const invoiceData = await exports.getEmergencyInvoiceByToken(token);
+  const invoiceSummary = await exports.getEmergencyInvoiceByToken(token);
+  const statusLower = (invoiceSummary.status || '').toLowerCase();
+  if (['paid', 'lunas', 'cancelled', 'dibatalkan', 'pending verification'].includes(statusLower)) {
+    const err = new Error(`Bukti pembayaran tidak dapat diunggah karena tagihan sudah berstatus "${invoiceSummary.status}".`);
+    err.statusCode = 400;
+    throw err;
+  }
+
+  const existingInvoice = await prisma.invoices.findUnique({
+    where: { id: invoiceSummary.id },
+    select: { id: true, tenant_id: true, amount: true, penalty_amount: true, paid_amount: true, details: true }
+  });
+  if (!existingInvoice) {
+    const err = new Error('Tagihan tidak ditemukan');
+    err.statusCode = 404;
+    throw err;
+  }
+
   const { payment_method, sender_name, sender_bank, notes } = body;
-
-  const currentDetails = typeof invoiceData.details === 'string' ? JSON.parse(invoiceData.details) : (invoiceData.details || []);
-  const detailItem = Array.isArray(currentDetails) ? currentDetails[0] : currentDetails;
-
+  const detailItem = extractDetailItem(existingInvoice.details);
   const updatedDetailItem = {
     ...detailItem,
     sender_name: sender_name || '-',
@@ -1241,23 +1531,43 @@ exports.uploadEmergencyPaymentReceipt = async (token, file, body) => {
   };
 
   const receiptUrl = file.path || (file.filename ? `/uploads/receipts/${file.filename}` : null);
+  const remainingAmount = Math.max(
+    0,
+    Number(existingInvoice.amount) + Number(existingInvoice.penalty_amount || 0) - Number(existingInvoice.paid_amount || 0)
+  );
 
-  const updated = await prisma.invoices.update({
-    where: { id: invoiceData.id },
-    data: {
-      status: 'Pending Verification',
-      payment_receipt: receiptUrl,
-      payment_method: payment_method || 'Transfer Bank',
-      payment_date: new Date(),
-      details: [updatedDetailItem]
-    },
-    include: {
-      tenants: true,
-      contracts: true
-    }
+  return await prisma.$transaction(async (tx) => {
+    await tx.invoice_payments.create({
+      data: {
+        invoice_id: existingInvoice.id,
+        tenant_id: existingInvoice.tenant_id,
+        amount: remainingAmount,
+        payment_method: payment_method || 'Transfer Bank',
+        receipt_url: receiptUrl,
+        notes: notes || `Pembayaran Darurat via ${sender_bank || '-'} (${sender_name || '-'})`,
+        status: 'Pending'
+      }
+    });
+
+    return await tx.invoices.update({
+      where: { id: existingInvoice.id },
+      data: {
+        status: 'Pending Verification',
+        payment_receipt: receiptUrl,
+        payment_method: payment_method || 'Transfer Bank',
+        payment_date: new Date(),
+        details: [updatedDetailItem]
+      },
+      select: {
+        id: true,
+        invoice_number: true,
+        status: true,
+        payment_date: true,
+        payment_method: true,
+        tenants: { select: { nama_perusahaan: true } }
+      }
+    });
   });
-
-  return updated;
 };
 
 exports.generateMiniAirportSkrd = async (logId, options = {}) => {
@@ -1292,9 +1602,6 @@ exports.generateMiniAirportSkrd = async (logId, options = {}) => {
   const today = new Date();
   const year = today.getFullYear();
   const month = String(today.getMonth() + 1).padStart(2, '0');
-  const count = await prisma.invoices.count();
-  const seq = String(count + 1).padStart(3, '0');
-  const invoiceNumber = `SKRD-MAP/${year}/${month}/${seq}`;
 
   // Jatuh tempo standar 30 hari kalender
   const dueDate = new Date();
@@ -1347,39 +1654,28 @@ exports.generateMiniAirportSkrd = async (logId, options = {}) => {
     issued_by: options.issued_by || 'Dinas Perhubungan Papua Tengah'
   };
 
-  const [newInvoice] = await prisma.$transaction([
-    prisma.invoices.create({
-      data: {
-        invoice_number: invoiceNumber,
-        contract_id: contractId,
-        tenant_id: log.tenant_id,
-        invoice_type: 'Mini Airport',
-        amount: taxCalc.totalAmount,
-        due_date: dueDate,
-        status: 'Unpaid',
-        details: invoiceDetails
-      },
-      include: {
-        tenants: true,
-        contracts: true
-      }
-    }),
-    prisma.operational_logs.update({
-      where: { id: log.id },
-      data: {
-        billing_status: 'Billed',
-        amount: taxCalc.totalAmount,
-        exit_time: log.exit_time || today
-      }
-    })
-  ]);
-
-  await prisma.operational_logs.update({
-    where: { id: log.id },
-    data: { invoice_id: newInvoice.id }
+  return await createInvoiceAndClaimLogs({
+    logIds: [log.id],
+    numberPrefix: 'SKRD-MAP',
+    numberDate: today,
+    invoiceData: {
+      contract_id: contractId,
+      tenant_id: log.tenant_id,
+      invoice_type: 'Mini Airport',
+      amount: taxCalc.totalAmount,
+      due_date: dueDate,
+      status: 'Unpaid',
+      details: invoiceDetails
+    },
+    include: {
+      tenants: true,
+      contracts: true
+    },
+    extraLogData: {
+      amount: taxCalc.totalAmount,
+      exit_time: log.exit_time || today
+    }
   });
-
-  return newInvoice;
 };
 
 exports.checkPublicInvoice = async (query) => {
@@ -1471,11 +1767,11 @@ exports.checkPublicInvoice = async (query) => {
   const noVa = `9388 ${tenantPad} ${invPad.slice(0, 4)} ${invPad.slice(4)}`;
 
   const tglTerbit = target.created_at
-    ? new Date(target.created_at).toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' })
+    ? new Date(target.created_at).toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Asia/Jayapura' })
     : '-';
 
   const jatuhTempo = target.due_date
-    ? new Date(target.due_date).toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' })
+    ? new Date(target.due_date).toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Asia/Jayapura' })
     : '-';
 
   const tglLunas = target.payment_date
@@ -1484,14 +1780,16 @@ exports.checkPublicInvoice = async (query) => {
         month: 'long',
         year: 'numeric',
         hour: '2-digit',
-        minute: '2-digit'
+        minute: '2-digit',
+        timeZone: 'Asia/Jayapura'
       }) + ' WIT'
     : (isPaid ? 'Tervalidasi Kas Daerah' : undefined);
 
+  const ntbDateKey = getWitDateParts(target.payment_date || target.updated_at || new Date()).dateKey.replace(/-/g, '');
   const ntb = isPaid
     ? (target.payment_receipt && typeof target.payment_receipt === 'string' && target.payment_receipt.startsWith('BP-TRX')
         ? target.payment_receipt
-        : `BP-TRX-${new Date(target.payment_date || target.updated_at || Date.now()).toISOString().slice(0, 10).replace(/-/g, '')}-${String(target.id).padStart(4, '0')}`)
+        : `BP-TRX-${ntbDateKey}-${String(target.id).padStart(4, '0')}`)
     : undefined;
 
   let keterangan = 'Menunggu pembayaran via Virtual Account Bank Papua (Kasda Kab. Mimika).';
@@ -1517,7 +1815,6 @@ exports.checkPublicInvoice = async (query) => {
     totalTagihan: Number(target.amount) + Number(target.penalty_amount || 0),
     noVa,
     ntb,
-    tokenDarurat: parsedDetails?.emergency_payment_token || (isEmergency ? `emg-token-${target.id}-safe` : undefined),
     keterangan,
     totalMatches: invoices.length
   };

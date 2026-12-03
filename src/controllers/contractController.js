@@ -1,6 +1,19 @@
 const contractService = require('../services/contractService');
 const { notifyRole, createNotification } = require('./notificationController');
 const prisma = require('../config/db');
+const { filterContractsByScope } = require('../utils/adminScope');
+
+const checkContractScope = async (id, user, res) => {
+  const contract = await contractService.getContractById(id);
+  if (filterContractsByScope([contract], user).length === 0) {
+    res.status(403).json({
+      success: false,
+      message: 'Anda tidak memiliki hak akses untuk kontrak di luar wilayah/kategori Anda.'
+    });
+    return null;
+  }
+  return contract;
+};
 
 const getTenantUserId = async (tenantId) => {
   if (!tenantId) return null;
@@ -28,18 +41,8 @@ exports.getAllContracts = async (req, res, next) => {
 
 exports.getContractById = async (req, res, next) => {
   try {
-    const contract = await contractService.getContractById(req.params.id);
-    const userRole = (req.user?.role || '').toLowerCase();
-    if (userRole === 'admin_mini_airport' && req.user?.mini_airport_id) {
-      const f = (contract.fasilitas && typeof contract.fasilitas === 'object') ? contract.fasilitas : {};
-      const fId = f.mini_airport_id ? Number(f.mini_airport_id) : null;
-      if (fId && fId !== Number(req.user.mini_airport_id)) {
-        return res.status(403).json({
-          success: false,
-          message: 'Anda tidak memiliki hak akses untuk kontrak di luar wilayah Mini Airport Anda.'
-        });
-      }
-    }
+    const contract = await checkContractScope(req.params.id, req.user, res);
+    if (!contract) return;
     res.status(200).json({ success: true, data: contract });
   } catch (error) {
     next(error);
@@ -48,6 +51,8 @@ exports.getContractById = async (req, res, next) => {
 
 exports.updateContract = async (req, res, next) => {
   try {
+    const allowed = await checkContractScope(req.params.id, req.user, res);
+    if (!allowed) return;
     const updatedContract = await contractService.updateContract(req.params.id, req.body);
     res.status(200).json({ success: true, message: 'Contract updated', data: updatedContract });
   } catch (error) {
@@ -99,6 +104,8 @@ exports.extendContract = async (req, res, next) => {
 
 exports.terminateContract = async (req, res, next) => {
   try {
+    const allowed = await checkContractScope(req.params.id, req.user, res);
+    if (!allowed) return;
     const updatedContract = await contractService.terminateContract(req.params.id);
     res.status(200).json({ success: true, message: 'Contract terminated successfully', data: updatedContract });
   } catch (error) {
@@ -139,8 +146,11 @@ exports.uploadSignature = async (req, res, next) => {
 
 exports.approveByKadis = async (req, res, next) => {
   try {
+    const allowed = await checkContractScope(req.params.id, req.user, res);
+    if (!allowed) return;
     const kadisName = req.user?.username ? `Kepala Dinas (${req.user.username})` : 'Kepala Dinas Perhubungan';
-    const updatedContract = await contractService.approveContractByKadis(req.params.id, kadisName);
+    const kadisSignedDocUrl = req.file ? req.file.path : null;
+    const updatedContract = await contractService.approveContractByKadis(req.params.id, kadisName, kadisSignedDocUrl);
 
     // Notify Tenant
     const tenantUserId = await getTenantUserId(updatedContract.tenant_id);
@@ -175,6 +185,8 @@ exports.approveByKadis = async (req, res, next) => {
 
 exports.rejectByKadis = async (req, res, next) => {
   try {
+    const allowed = await checkContractScope(req.params.id, req.user, res);
+    if (!allowed) return;
     const { reason } = req.body;
     const updatedContract = await contractService.rejectContractByKadis(req.params.id, reason);
 
@@ -202,6 +214,8 @@ exports.rejectByKadis = async (req, res, next) => {
 
 exports.verifyContract = async (req, res, next) => {
   try {
+    const allowed = await checkContractScope(req.params.id, req.user, res);
+    if (!allowed) return;
     const updatedContract = await contractService.verifyContract(req.params.id);
     res.status(200).json({ success: true, message: 'Contract verified and activated successfully', data: updatedContract });
   } catch (error) {

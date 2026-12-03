@@ -1,6 +1,9 @@
 const jwt = require('jsonwebtoken');
 
-const JWT_SECRET = process.env.JWT_SECRET || 'secret_key_mars_2026';
+if (!process.env.JWT_SECRET) {
+  throw new Error('FATAL: JWT_SECRET environment variable must be set');
+}
+const JWT_SECRET = process.env.JWT_SECRET;
 
 const verifyToken = (req, res, next) => {
   const authHeader = req.headers['authorization'];
@@ -14,7 +17,8 @@ const verifyToken = (req, res, next) => {
     }
   } else if (req.headers['x-access-token']) {
     token = req.headers['x-access-token'];
-  } else if (req.query?.token) {
+  } else if (req.query?.token && (req.path === '/stream' || (req.originalUrl || '').includes('/notifications/stream'))) {
+    // EventSource (SSE) cannot send custom Authorization headers in browsers
     token = req.query.token;
   }
 
@@ -44,6 +48,9 @@ const normalizeRole = (r) => {
   if (lower === 'petugas lapangan mini airport' || lower === 'petugas_mini_airport') return 'petugas_mini_airport';
   if (lower === 'petugas lapangan' || lower === 'warden') return 'petugas';
   if (lower === 'super admin') return 'superadmin';
+  if (lower === 'kadis') return 'kepala dinas';
+  if (lower === 'bendahara' || lower === 'bendahara penerima' || lower === 'bendahara_penerima') return 'bendahara_penerima';
+  if (lower === 'bapenda' || lower.includes('bapenda')) return 'bapenda';
   if (lower === 'adminhanggar' || lower === 'adminhangar') return 'admin_hanggar';
   if (lower === 'adminapron') return 'admin_apron';
   if (lower === 'adminruangan') return 'admin_ruangan';
@@ -70,7 +77,27 @@ const authorizeRoles = (...roles) => {
   };
 };
 
+/**
+ * Exact role check without expanding 'admin' to ADMIN_SUB_ROLES.
+ * Used for global master-data mutations (tariffs, taxes, airports, zones, parking).
+ */
+const authorizeExactRoles = (...roles) => {
+  return (req, res, next) => {
+    const userRole = normalizeRole(req.user?.role);
+    const hasRole = roles.some(r => normalizeRole(r) === userRole);
+
+    if (!req.user || !hasRole) {
+      const error = new Error(`Role Anda (${req.user?.role}) tidak memiliki izin untuk mengakses resource ini`);
+      error.statusCode = 403;
+      return next(error);
+    }
+    next();
+  };
+};
+
 module.exports = {
   authMiddleware: verifyToken,
-  authorizeRoles
+  authorizeRoles,
+  authorizeExactRoles,
+  normalizeRole
 };

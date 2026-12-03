@@ -2,6 +2,29 @@ const invoiceService = require('../services/invoiceService');
 const tenantService = require('../services/tenantService');
 const prisma = require('../config/db');
 const { createNotification, notifyRole, getTenantUserId } = require('./notificationController');
+const { filterInvoicesByScope } = require('../utils/adminScope');
+
+const checkInvoiceAccess = async (id, user, res) => {
+  const invoice = await invoiceService.getInvoiceById(id);
+  if (!invoice) {
+    res.status(404).json({ success: false, message: 'Invoice not found' });
+    return null;
+  }
+  const userRole = (user?.role || '').toLowerCase();
+  if (userRole === 'tenant') {
+    if (Number(invoice.tenant_id) !== Number(user?.tenant_id)) {
+      res.status(403).json({ success: false, message: 'Akses ditolak: Tagihan ini bukan milik akun Anda.' });
+      return null;
+    }
+    return invoice;
+  }
+  const allowed = filterInvoicesByScope([invoice], user).length > 0;
+  if (!allowed) {
+    res.status(403).json({ success: false, message: 'Anda tidak memiliki hak akses untuk tagihan di luar wilayah/kategori Anda.' });
+    return null;
+  }
+  return invoice;
+};
 
 const notifyNewSkrd = async (invoice) => {
   if (!invoice || !invoice.tenant_id) return;
@@ -41,8 +64,8 @@ exports.getTenantInvoices = async (req, res, next) => {
 
 exports.getInvoiceById = async (req, res, next) => {
   try {
-    const invoice = await invoiceService.getInvoiceById(req.params.id);
-    if (!invoice) return res.status(404).json({ message: 'Invoice not found' });
+    const invoice = await checkInvoiceAccess(req.params.id, req.user, res);
+    if (!invoice) return;
     res.json({ success: true, data: invoice });
   } catch (error) {
     next(error);
@@ -51,6 +74,9 @@ exports.getInvoiceById = async (req, res, next) => {
 
 exports.uploadReceipt = async (req, res, next) => {
   try {
+    const allowedInvoice = await checkInvoiceAccess(req.params.id, req.user, res);
+    if (!allowedInvoice) return;
+
     const method = req.body.payment_method;
     const amount = req.body.amount || req.body.payment_amount;
     const notes = req.body.notes || req.body.payment_notes;
@@ -94,6 +120,9 @@ exports.uploadReceipt = async (req, res, next) => {
 
 exports.verifyPayment = async (req, res, next) => {
   try {
+    const allowedInvoice = await checkInvoiceAccess(req.params.id, req.user, res);
+    if (!allowedInvoice) return;
+
     const invoice = await invoiceService.verifyPayment(req.params.id, req.body, req.user?.id);
 
     // Notifikasi ke Tenant bahwa pembayaran telah lunas
@@ -117,6 +146,9 @@ exports.verifyPayment = async (req, res, next) => {
 
 exports.rejectPayment = async (req, res, next) => {
   try {
+    const allowedInvoice = await checkInvoiceAccess(req.params.id, req.user, res);
+    if (!allowedInvoice) return;
+
     const invoice = await invoiceService.rejectPayment(req.params.id, req.body.reason);
 
     // Notifikasi ke Tenant bahwa bukti bayar ditolak
@@ -141,7 +173,7 @@ exports.generateSkrd = async (req, res, next) => {
   try {
     const contractId = req.params.contractId;
     const invoice = await invoiceService.generateInvoice(contractId);
-    notifyNewSkrd(invoice);
+    await notifyNewSkrd(invoice).catch((err) => console.error('notifyNewSkrd error:', err));
     res.status(201).json({ success: true, data: invoice, message: 'SKRD berhasil diterbitkan' });
   } catch (error) {
     next(error);
@@ -152,7 +184,7 @@ exports.generateOverstaySkrd = async (req, res, next) => {
   try {
     const logId = req.params.logId;
     const invoice = await invoiceService.generateOverstaySkrd(logId);
-    notifyNewSkrd(invoice);
+    await notifyNewSkrd(invoice).catch((err) => console.error('notifyNewSkrd error:', err));
     res.status(201).json({ success: true, data: invoice, message: 'SKRD Overstay berhasil diterbitkan' });
   } catch (error) {
     next(error);
@@ -175,7 +207,7 @@ exports.generateHanggarCheckoutInvoice = async (req, res, next) => {
       return res.status(400).json({ success: false, message: 'log_id wajib disertakan' });
     }
     const invoice = await invoiceService.generateHanggarCheckoutInvoice(log_id, custom_rate);
-    notifyNewSkrd(invoice);
+    await notifyNewSkrd(invoice).catch((err) => console.error('notifyNewSkrd error:', err));
     res.status(201).json({ success: true, data: invoice, message: 'SKRD Sewa Hanggar (Check-Out) berhasil diterbitkan' });
   } catch (error) {
     next(error);
@@ -185,7 +217,7 @@ exports.generateHanggarCheckoutInvoice = async (req, res, next) => {
 exports.generateHanggarPeriodicInvoice = async (req, res, next) => {
   try {
     const invoice = await invoiceService.generateHanggarPeriodicInvoice(req.body);
-    notifyNewSkrd(invoice);
+    await notifyNewSkrd(invoice).catch((err) => console.error('notifyNewSkrd error:', err));
     res.status(201).json({ success: true, data: invoice, message: 'SKRD Sewa Hanggar Rekapitulasi berhasil diterbitkan' });
   } catch (error) {
     next(error);
@@ -197,7 +229,7 @@ exports.generateMiniAirportSkrd = async (req, res, next) => {
     const logId = req.params.logId;
     const issuedBy = req.user?.username ? `Dinas Perhubungan (${req.user.username})` : 'Dinas Perhubungan Papua Tengah';
     const invoice = await invoiceService.generateMiniAirportSkrd(logId, { issued_by: issuedBy });
-    notifyNewSkrd(invoice);
+    await notifyNewSkrd(invoice).catch((err) => console.error('notifyNewSkrd error:', err));
     res.status(201).json({ success: true, data: invoice, message: 'SKRD Mini Airport berhasil diterbitkan' });
   } catch (error) {
     next(error);
@@ -207,6 +239,9 @@ exports.generateMiniAirportSkrd = async (req, res, next) => {
 exports.generatePenaltyInvoice = async (req, res, next) => {
   try {
     const principalId = req.params.id;
+    const allowedInvoice = await checkInvoiceAccess(principalId, req.user, res);
+    if (!allowedInvoice) return;
+
     const dinasUserId = req.user ? req.user.id : 1;
     const invoice = await invoiceService.generatePenaltyInvoice(principalId, dinasUserId, req.body);
     res.status(201).json({
@@ -222,6 +257,9 @@ exports.generatePenaltyInvoice = async (req, res, next) => {
 exports.cancelInvoice = async (req, res, next) => {
   try {
     const invoiceId = req.params.id;
+    const allowedInvoice = await checkInvoiceAccess(invoiceId, req.user, res);
+    if (!allowedInvoice) return;
+
     const dinasUserId = req.user ? req.user.id : 1;
     const { reason } = req.body;
     const invoice = await invoiceService.cancelInvoice(invoiceId, dinasUserId, reason);
@@ -238,6 +276,9 @@ exports.cancelInvoice = async (req, res, next) => {
 exports.reissueInvoice = async (req, res, next) => {
   try {
     const invoiceId = req.params.id;
+    const allowedInvoice = await checkInvoiceAccess(invoiceId, req.user, res);
+    if (!allowedInvoice) return;
+
     const dinasUserId = req.user ? req.user.id : 1;
     const newInvoice = await invoiceService.reissueCorrectedInvoice(invoiceId, dinasUserId, req.body);
     res.status(201).json({
@@ -308,6 +349,9 @@ exports.checkPublicInvoice = async (req, res, next) => {
 
 exports.scanReceipt = async (req, res, next) => {
   try {
+    const allowedInvoice = await checkInvoiceAccess(req.params.id, req.user, res);
+    if (!allowedInvoice) return;
+
     const invoice = await invoiceService.scanReceipt(req.params.id);
     res.json({
       success: true,

@@ -1,6 +1,5 @@
-const { PrismaClient } = require('@prisma/client');
+const prisma = require('../config/db');
 const bcrypt = require('bcryptjs');
-const prisma = new PrismaClient();
 
 exports.getAllUsers = async (req, res, next) => {
   try {
@@ -125,9 +124,11 @@ exports.createUser = async (req, res, next) => {
     let assignedMiniAirportId = null;
 
     if (airport_type === 'mini' || mini_airport_id || role === 'admin_mini_airport' || role === 'petugas_mini_airport') {
-      assignedMiniAirportId = Number.parseInt(mini_airport_id || airport_id, 10) || null;
+      const parsedMini = Number.parseInt(mini_airport_id || airport_id, 10);
+      assignedMiniAirportId = Number.isNaN(parsedMini) ? null : parsedMini;
     } else if (airport_type === 'main' || airport_id || role === 'admin' || role === 'petugas' || role === 'petugas lapangan') {
-      assignedAirportId = Number.parseInt(airport_id || 1, 10);
+      const parsedMain = Number.parseInt(airport_id || 1, 10);
+      assignedAirportId = Number.isNaN(parsedMain) ? 1 : parsedMain;
     }
 
     const salt = await bcrypt.genSalt(10);
@@ -168,6 +169,9 @@ exports.updateUser = async (req, res, next) => {
   try {
     const { id } = req.params;
     const userId = Number.parseInt(id, 10);
+    if (Number.isNaN(userId)) {
+      return res.status(400).json({ success: false, message: 'ID pengguna tidak valid' });
+    }
     const { username, password, role, airport_type, airport_id, mini_airport_id } = req.body;
 
     const existingUser = await prisma.users.findUnique({
@@ -216,11 +220,13 @@ exports.updateUser = async (req, res, next) => {
 
       if (airport_type === 'mini' || (isMiniRole && airport_type !== 'none')) {
         const targetMiniId = mini_airport_id || airport_id;
-        updateData.mini_airport_id = targetMiniId ? Number.parseInt(targetMiniId, 10) : existingUser.mini_airport_id;
+        const parsedMini = targetMiniId ? Number.parseInt(targetMiniId, 10) : existingUser.mini_airport_id;
+        updateData.mini_airport_id = Number.isNaN(parsedMini) ? existingUser.mini_airport_id : parsedMini;
         updateData.airport_id = null;
       } else if (airport_type === 'main' || (isMainRole && airport_type !== 'none')) {
         const targetMainId = airport_id || (airport_type === 'main' ? 1 : existingUser.airport_id);
-        updateData.airport_id = targetMainId ? Number.parseInt(targetMainId, 10) : 1;
+        const parsedMain = targetMainId ? Number.parseInt(targetMainId, 10) : 1;
+        updateData.airport_id = Number.isNaN(parsedMain) ? 1 : parsedMain;
         updateData.mini_airport_id = null;
       } else if (airport_type === 'none' || (!airport_id && !mini_airport_id && !isMiniRole && !isMainRole)) {
         updateData.airport_id = null;
@@ -258,6 +264,9 @@ exports.deleteUser = async (req, res, next) => {
   try {
     const { id } = req.params;
     const userId = Number.parseInt(id, 10);
+    if (Number.isNaN(userId)) {
+      return res.status(400).json({ success: false, message: 'ID pengguna tidak valid' });
+    }
 
     const targetUser = await prisma.users.findUnique({
       where: { id: userId },

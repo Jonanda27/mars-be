@@ -1,23 +1,25 @@
 const cron = require('node-cron');
 const prisma = require('../config/db');
+const { getWitDateParts } = require('../utils/domainHelpers');
 
 // Function to run the billing logic
 const generateMonthlyInvoices = async () => {
     console.log('[Cron] Starting monthly billing generation...');
     try {
-        const currentDate = new Date();
-        const currentMonth = currentDate.getMonth() + 1;
-        const currentYear = currentDate.getFullYear();
-        
-        // 1. Ambil semua tagihan dengan status 'Scheduled' yang dijadwalkan untuk bulan ini (atau yang sudah lewat tapi belum diaktifkan)
-        const nextMonthFirstDay = new Date(currentYear, currentMonth, 1);
+        const wit = getWitDateParts(new Date());
+        // 1. Ambil semua tagihan dengan status 'Scheduled' yang dijadwalkan untuk bulan ini (WIT)
+        const nextMonthFirstDay = new Date(Date.UTC(wit.year, wit.month + 1, 1, 0, 0, 0, 0) - 9 * 60 * 60 * 1000);
 
         const scheduledInvoices = await prisma.invoices.findMany({
             where: {
                 status: 'Scheduled',
                 created_at: {
                     lt: nextMonthFirstDay // Semua tagihan terjadwal sebelum bulan depan
-                }
+                },
+                OR: [
+                    { contract_id: null },
+                    { contracts: { status: { in: ['Aktif', 'Active'] } } }
+                ]
             }
         });
 

@@ -1,12 +1,17 @@
 const prisma = require('../config/db');
+const { isApronLocation, isPaidStatus, isUnpaidOrPendingStatus, getWitDateParts } = require('../utils/domainHelpers');
 const { filterInvoicesByScope } = require('../utils/adminScope');
 
+const WIT_OFFSET_MS = 9 * 60 * 60 * 1000;
+const witStartOfDay = (year, month0, day) => new Date(Date.UTC(year, month0, day, 0, 0, 0, 0) - WIT_OFFSET_MS);
+const witEndOfDay = (year, month0, day) => new Date(Date.UTC(year, month0, day, 23, 59, 59, 999) - WIT_OFFSET_MS);
+
 /**
- * Helper to compute date range from period filters
+ * Helper to compute date range from period filters (WIT Asia/Jayapura UTC+9)
  */
 function resolveDateRange(params) {
-  const now = new Date();
-  const year = Number(params.year) || now.getFullYear();
+  const nowWit = getWitDateParts(new Date());
+  const year = Number(params.year) || nowWit.year;
   const periodType = (params.period_type || 'monthly').toLowerCase();
 
   let startDate;
@@ -20,50 +25,48 @@ function resolveDateRange(params) {
 
   switch (periodType) {
     case 'monthly': {
-      const month = Number(params.month) || (now.getMonth() + 1); // 1-12
-      startDate = new Date(year, month - 1, 1, 0, 0, 0, 0);
-      endDate = new Date(year, month, 0, 23, 59, 59, 999);
+      const month = Number(params.month) || (nowWit.month + 1); // 1-12
+      startDate = witStartOfDay(year, month - 1, 1);
+      endDate = witEndOfDay(year, month, 0);
       periodLabel = `Bulan ${monthNames[month - 1]} ${year}`;
       break;
     }
     case 'quarterly': {
-      const quarter = Number(params.quarter) || Math.ceil((now.getMonth() + 1) / 3); // 1-4
+      const quarter = Number(params.quarter) || Math.ceil((nowWit.month + 1) / 3); // 1-4
       const startMonth = (quarter - 1) * 3;
       const endMonth = startMonth + 2;
-      startDate = new Date(year, startMonth, 1, 0, 0, 0, 0);
-      endDate = new Date(year, endMonth + 1, 0, 23, 59, 59, 999);
+      startDate = witStartOfDay(year, startMonth, 1);
+      endDate = witEndOfDay(year, endMonth + 1, 0);
       const romanQuarters = ['I', 'II', 'III', 'IV'];
       periodLabel = `Triwulan ${romanQuarters[quarter - 1]} Tahun ${year} (${monthNames[startMonth]} - ${monthNames[endMonth]})`;
       break;
     }
     case 'semester': {
-      const semester = Number(params.semester) || ((now.getMonth() + 1) <= 6 ? 1 : 2); // 1-2
+      const semester = Number(params.semester) || ((nowWit.month + 1) <= 6 ? 1 : 2); // 1-2
       const startMonth = semester === 1 ? 0 : 6;
       const endMonth = semester === 1 ? 5 : 11;
-      startDate = new Date(year, startMonth, 1, 0, 0, 0, 0);
-      endDate = new Date(year, endMonth + 1, 0, 23, 59, 59, 999);
+      startDate = witStartOfDay(year, startMonth, 1);
+      endDate = witEndOfDay(year, endMonth + 1, 0);
       periodLabel = `Semester ${semester === 1 ? 'I' : 'II'} Tahun ${year} (${monthNames[startMonth]} - ${monthNames[endMonth]})`;
       break;
     }
     case 'annual': {
-      startDate = new Date(year, 0, 1, 0, 0, 0, 0);
-      endDate = new Date(year, 11, 31, 23, 59, 59, 999);
+      startDate = witStartOfDay(year, 0, 1);
+      endDate = witEndOfDay(year, 11, 31);
       periodLabel = `Tahun Anggaran ${year}`;
       break;
     }
     case 'custom':
     default: {
       if (params.start_date && params.end_date) {
-        startDate = new Date(params.start_date);
-        startDate.setHours(0, 0, 0, 0);
-        endDate = new Date(params.end_date);
-        endDate.setHours(23, 59, 59, 999);
-        periodLabel = `Periode ${startDate.toLocaleDateString('id-ID')} s/d ${endDate.toLocaleDateString('id-ID')}`;
+        startDate = getWitDateParts(params.start_date).startOfDayUtc;
+        endDate = getWitDateParts(params.end_date).endOfDayUtc;
+        periodLabel = `Periode ${startDate.toLocaleDateString('id-ID', { timeZone: 'Asia/Jayapura' })} s/d ${endDate.toLocaleDateString('id-ID', { timeZone: 'Asia/Jayapura' })}`;
       } else {
         // Default to current month
-        const m = now.getMonth();
-        startDate = new Date(year, m, 1, 0, 0, 0, 0);
-        endDate = new Date(year, m + 1, 0, 23, 59, 59, 999);
+        const m = nowWit.month;
+        startDate = witStartOfDay(year, m, 1);
+        endDate = witEndOfDay(year, m + 1, 0);
         periodLabel = `Bulan ${monthNames[m]} ${year}`;
       }
       break;
@@ -147,7 +150,7 @@ function classifyInvoice(inv) {
     invType.includes('apron') ||
     invNum.includes('APRN') ||
     invNum.includes('APN') ||
-    assetJenis === 'apron' ||
+    isApronLocation(assetJenis) ||
     (assetNama.includes('apron') && !assetNama.includes('hanggar')) ||
     (hasApronLog && !hasHanggarLog) ||
     (detailsHasApron && !detailsHasHanggar)
@@ -231,7 +234,7 @@ exports.getRetributionReport = async (queryParams, user = null) => {
 
     // Filter status
     if (queryParams.status && queryParams.status !== 'ALL') {
-      if (inv.status.toLowerCase() !== queryParams.status.toLowerCase()) {
+      if ((inv.status || '').toLowerCase() !== queryParams.status.toLowerCase()) {
         return false;
       }
     }
@@ -302,9 +305,9 @@ exports.getRetributionReport = async (queryParams, user = null) => {
     const penaltyAmount = Number(inv.penalty_amount || 0);
     const totalAmount = amount + penaltyAmount;
 
-    const isPaid = inv.status === 'Paid';
-    const isCancelled = inv.status === 'Cancelled' || inv.status === 'Dibatalkan';
-    const isUnpaid = inv.status === 'Unpaid' || inv.status === 'Overdue' || inv.status === 'Belum Lunas';
+    const isPaid = isPaidStatus(inv.status);
+    const isCancelled = ['cancelled', 'dibatalkan'].includes((inv.status || '').trim().toLowerCase());
+    const isUnpaid = isUnpaidOrPendingStatus(inv.status);
 
     // Apakah pelunasan terjadi di periode laporan?
     const isPaidInPeriod = isPaid && inv.payment_date && (
@@ -327,12 +330,11 @@ exports.getRetributionReport = async (queryParams, user = null) => {
         grandTotalRealisasi += amount;
       } else {
         acc.realisasi_pokok += amount;
-        acc.realisasi_denda += penaltyAmount;
-        acc.total_realisasi += totalAmount;
+        acc.total_realisasi += amount;
         grandTotalRealisasi += totalAmount;
         if (penaltyAmount > 0) {
           grandTotalDenda += penaltyAmount;
-          // Akumulasi denda juga ke akun denda untuk konsistensi pembukuan PAD
+          // Catat komponen denda hanya di akun Denda agar total breakdown tidak double-count
           accountSummaryMap['4.1.4.01.01'].realisasi_denda += penaltyAmount;
           accountSummaryMap['4.1.4.01.01'].total_realisasi += penaltyAmount;
         }
@@ -346,11 +348,12 @@ exports.getRetributionReport = async (queryParams, user = null) => {
         grandTotalKetetapan += totalAmount;
 
         if (isUnpaid) {
+          const unpaidNet = Math.max(0, totalAmount - Number(inv.paid_amount || 0));
           if (acc) {
-            acc.piutang_menunggak += totalAmount;
+            acc.piutang_menunggak += unpaidNet;
             acc.jumlah_skrd_piutang += 1;
           }
-          grandTotalPiutang += totalAmount;
+          grandTotalPiutang += unpaidNet;
         }
       } else {
         if (acc) acc.jumlah_skrd_batal += 1;

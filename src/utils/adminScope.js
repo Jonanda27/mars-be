@@ -9,6 +9,13 @@
  * - Global (superadmin, dinas, kepala dinas)
  */
 
+const {
+  safeJsonParse,
+  isApronLocation,
+  isPayungContract,
+  isMiniAirportType
+} = require('./domainHelpers');
+
 const ADMIN_SCOPES = {
   GLOBAL: 'GLOBAL',
   ALL_MOZES: 'ALL_MOZES',
@@ -27,7 +34,7 @@ function getAdminScope(user) {
   const role = typeof user === 'string' ? user : (user?.role || '');
   const r = (role || '').trim().toLowerCase();
 
-  if (['superadmin', 'super admin', 'kepala dinas', 'kadis', 'dinas'].includes(r)) {
+  if (['superadmin', 'super admin', 'kepala dinas', 'kadis', 'dinas', 'bendahara_penerima', 'bendahara', 'bapenda'].includes(r)) {
     return ADMIN_SCOPES.GLOBAL;
   }
   if (r === 'admin_mini_airport' || r === 'adminminiairport' || (typeof user === 'object' && user?.mini_airport_id)) {
@@ -169,15 +176,20 @@ function classifyContract(contract) {
   if (isMini) return 'MINI';
 
   // Kontrak Payung Induk Mozes Kilangin (berlaku untuk armada sewa hanggar & apron)
-  if (contractType === 'payung' || contract.contract_number?.includes('PKS-P/')) {
+  if (isPayungContract(contractType) || contract.contract_number?.includes('PKS-P/')) {
     return 'AVIATION_PAYUNG';
   }
 
-  // Jika terhubung ke rental_applications
+  // Jika terhubung ke rental_applications (1-to-many array atau object tunggal)
   if (contract.rental_applications) {
-    const appScope = classifyApplication(contract.rental_applications);
-    if (appScope === 'HANGGAR') return 'HANGGAR';
-    if (appScope === 'APRON') return 'APRON';
+    const apps = Array.isArray(contract.rental_applications)
+      ? contract.rental_applications
+      : [contract.rental_applications];
+    for (const app of apps) {
+      const appScope = classifyApplication(app);
+      if (appScope === 'HANGGAR') return 'HANGGAR';
+      if (appScope === 'APRON') return 'APRON';
+    }
   }
 
   const assetJenis = (contract.assets?.jenis_aset || '').toLowerCase();
@@ -255,14 +267,15 @@ function classifyInvoiceCategory(inv) {
   if (!inv) return 'RUANGAN';
 
   const invType = (inv.invoice_type || '').toLowerCase();
-  if (invType === 'mini airport') {
+  if (isMiniAirportType(invType)) {
     return 'MINI';
   }
 
+  const invDetailsObj = safeJsonParse(inv.details, inv.details);
   const isDenda = Boolean(
     inv.invoice_type === 'SKRD Denda' ||
     inv.invoice_number?.includes('DND') ||
-    inv.details?.type === 'PENALTY_INVOICE'
+    invDetailsObj?.type === 'PENALTY_INVOICE'
   );
 
   const isRuangan = Boolean(
@@ -273,7 +286,7 @@ function classifyInvoiceCategory(inv) {
   );
 
   if (isRuangan) {
-    return 'RUANGAN';
+    return isDenda ? 'DENDA_RUANGAN' : 'RUANGAN';
   }
 
   const invNum = (inv.invoice_number || '').toUpperCase();
@@ -315,7 +328,7 @@ function classifyInvoiceCategory(inv) {
     invType.includes('apron') ||
     invNum.includes('APRN') ||
     invNum.includes('APN') ||
-    assetJenis === 'apron' ||
+    isApronLocation(assetJenis) ||
     (assetNama.includes('apron') && !assetNama.includes('hanggar')) ||
     (hasApronLog && !hasHanggarLog) ||
     (detailsHasApron && !detailsHasHanggar)
@@ -342,18 +355,18 @@ function filterInvoicesByScope(invoices, user) {
   if (scope === ADMIN_SCOPES.MINI) {
     const targetMiniId = user?.mini_airport_id ? Number(user.mini_airport_id) : null;
     return invoices.filter(inv => {
-      const isMini = inv.invoice_type === 'Mini Airport';
+      const isMini = isMiniAirportType(inv.invoice_type);
       if (!isMini) return false;
       if (!targetMiniId) return true;
-      const det = (inv.details && typeof inv.details === 'object') ? inv.details : {};
-      const f = (inv.contracts?.fasilitas && typeof inv.contracts.fasilitas === 'object') ? inv.contracts.fasilitas : {};
-      const mId = det.airport_id || det.mini_airport_id || f.mini_airport_id;
+      const det = safeJsonParse(inv.details, {});
+      const f = safeJsonParse(inv.contracts?.fasilitas, {});
+      const mId = det?.airport_id || det?.mini_airport_id || f?.mini_airport_id;
       return Number(mId) === targetMiniId;
     });
   }
 
   // Non-mini invoices untuk admin Mozes Kilangin
-  const mozesInvoices = invoices.filter(inv => inv.invoice_type !== 'Mini Airport');
+  const mozesInvoices = invoices.filter(inv => !isMiniAirportType(inv.invoice_type));
 
   if (scope === ADMIN_SCOPES.ALL_MOZES) {
     return mozesInvoices;

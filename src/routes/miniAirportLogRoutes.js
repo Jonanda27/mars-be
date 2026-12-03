@@ -19,5 +19,9 @@ router.get('/', protect, authorize('admin', 'admin_mini_airport', 'superadmin', 
 // 5. Petugas Lapangan mencatat checkout (lepas landas)
 router.patch('/:id/checkout', protect, authorize('petugas', 'petugas_mini_airport', 'admin', 'admin_mini_airport', 'superadmin', 'dinas'), upload.single('exit_photo'), miniAirportLogController.checkoutMiniAirportLog);
 
+// 6. Input / Import Manual Laporan JP3 & JP4 (Jasa Pendaratan, Penempatan, Penyimpanan & PJP2U)
+router.post('/manual-jp', protect, authorize('petugas', 'petugas_mini_airport', 'admin', 'admin_mini_airport', 'superadmin', 'dinas'), upload.single('evidence_photo'), miniAirportLogController.createManualJpLog);
+router.post('/manual-jp/bulk', protect, authorize('petugas', 'petugas_mini_airport', 'admin', 'admin_mini_airport', 'superadmin', 'dinas'), miniAirportLogController.bulkImportManualJpLogs);
+
 module.exports = router;
 

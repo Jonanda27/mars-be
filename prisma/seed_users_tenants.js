@@ -18,6 +18,9 @@ async function main() {
   // 100% STANDAR LOWERCASE & SNAKE_CASE ROLES:
   // - superadmin
   // - admin (Mozes Kilangin)
+  // - admin_hanggar (Admin Hanggar Mozes Kilangin)
+  // - admin_apron (Admin Apron Mozes Kilangin)
+  // - admin_ruangan (Admin Ruangan Mozes Kilangin)
   // - admin_mini_airport (Mini Airport)
   // - petugas (Mozes Kilangin)
   // - petugas_mini_airport (Mini Airport)
@@ -49,6 +52,24 @@ async function main() {
     {
       username: 'admin_timika',
       role: 'admin',
+      airport_id: timAirport?.id || null,
+      mini_airport_id: null
+    },
+    {
+      username: 'adminhanggar',
+      role: 'admin_hanggar',
+      airport_id: timAirport?.id || null,
+      mini_airport_id: null
+    },
+    {
+      username: 'adminapron',
+      role: 'admin_apron',
+      airport_id: timAirport?.id || null,
+      mini_airport_id: null
+    },
+    {
+      username: 'adminruangan',
+      role: 'admin_ruangan',
       airport_id: timAirport?.id || null,
       mini_airport_id: null
     },
@@ -143,6 +164,22 @@ async function main() {
     {
       username: 'kepala_dinas',
       role: 'kepala dinas',
+      airport_id: null,
+      mini_airport_id: null
+    },
+
+    // 7b. Bendahara Penerima
+    {
+      username: 'bendahara',
+      role: 'bendahara_penerima',
+      airport_id: null,
+      mini_airport_id: null
+    },
+
+    // 7c. BAPENDA (Monitoring Pemasukan & Piutang Daerah)
+    {
+      username: 'bapenda',
+      role: 'bapenda',
       airport_id: null,
       mini_airport_id: null
     },

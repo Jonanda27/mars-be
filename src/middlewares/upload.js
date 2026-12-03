@@ -10,7 +10,9 @@ const SUB_FOLDER_MAP = {
   profile_picture: 'Profiles',
   log_evidence: 'Logs',
   signature_file: 'Kontrak',
-  official_letter: 'Permohonan'
+  official_letter: 'Permohonan',
+  flight_plan_doc: 'FlightPlans',
+  permit_pdf: 'Tiket'
 };
 
 const determineSubFolder = (file, documentType) => {
@@ -43,11 +45,13 @@ const resolveCompanyName = async (req) => {
       console.error('Failed to fetch tenant name for upload folder:', err);
     }
   }
-  // Cek jika route memiliki parameter invoice id (misal: /api/invoices/:id/upload-receipt)
-  if (req.params?.id && !Number.isNaN(Number(req.params.id))) {
+  // Cek jika route memiliki parameter invoice id (hanya pada endpoint /invoices/:id/...)
+  const rawId = String(req.params?.id || '').trim();
+  const isInvoiceRoute = (req.originalUrl || '').includes('/invoices');
+  if (isInvoiceRoute && /^\d+$/.test(rawId)) {
     try {
       const inv = await prisma.invoices.findUnique({
-        where: { id: Number.parseInt(req.params.id, 10) },
+        where: { id: Number.parseInt(rawId, 10) },
         include: { tenants: { select: { nama_perusahaan: true } } }
       });
       if (inv?.tenants?.nama_perusahaan) {
@@ -55,6 +59,21 @@ const resolveCompanyName = async (req) => {
       }
     } catch (err) {
       console.error('Failed to fetch invoice tenant name for Cloudinary folder:', err);
+    }
+  }
+  // Cek jika route memiliki parameter schedule id (misal: /api/flight-schedules/:id/verify)
+  const isScheduleRoute = (req.originalUrl || '').includes('/flight-schedules');
+  if (isScheduleRoute && /^\d+$/.test(rawId)) {
+    try {
+      const sch = await prisma.flight_schedules.findUnique({
+        where: { id: Number.parseInt(rawId, 10) },
+        include: { tenant: { select: { nama_perusahaan: true } } }
+      });
+      if (sch?.tenant?.nama_perusahaan) {
+        return sch.tenant.nama_perusahaan;
+      }
+    } catch (err) {
+      console.error('Failed to fetch schedule tenant name for Cloudinary folder:', err);
     }
   }
   // Cek jika route adalah pembayaran darurat via token (/api/invoices/emergency-payment/:token/upload)
@@ -84,7 +103,9 @@ const fileFilter = (req, file, cb) => {
   if (allowedMimeTypes.includes(file.mimetype)) {
     cb(null, true);
   } else {
-    cb(new Error('Format file tidak didukung. Hanya file PDF, JPG, dan PNG yang diizinkan.'), false);
+    const err = new Error('Format file tidak didukung. Hanya file PDF, JPG, dan PNG yang diizinkan.');
+    err.statusCode = 400;
+    cb(err, false);
   }
 };
 
@@ -110,7 +131,11 @@ if (isCloudinaryConfigured) {
     params: async (req, file) => {
       const uniqueSuffix = `${Date.now()}-${crypto.randomInt(1, 1e9)}`;
       const ext = path.extname(file.originalname);
-      const basename = path.basename(file.originalname, ext);
+      const rawBasename = path.basename(file.originalname, ext);
+      const basename = rawBasename
+        .replace(/[^a-zA-Z0-9_-]/g, '_')
+        .replace(/_+/g, '_')
+        .replace(/^_|_$/g, '') || 'document';
       const companyName = await resolveCompanyName(req);
       const sanitizedCompanyName = companyName.replace(/[^a-zA-Z0-9]/g, '_').replace(/_+/g, '_').replace(/^_|_$/g, '');
       const subFolder = determineSubFolder(file, req.body?.documentType);

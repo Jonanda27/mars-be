@@ -21,6 +21,10 @@ exports.getAircraftTypes = async (req, res, next) => {
 exports.getAircraft = async (req, res, next) => {
   try {
     const aircraft = await aircraftService.fetchAircraftById(req.params.id);
+    const userRole = (req.user?.role || '').toLowerCase();
+    if (userRole === 'tenant' && Number(aircraft.tenant_id) !== Number(req.user?.tenant_id)) {
+      return res.status(403).json({ success: false, message: 'Akses ditolak: Armada ini bukan milik akun Anda.' });
+    }
     res.status(200).json({ success: true, data: aircraft });
   } catch (error) {
     error.statusCode = 404;

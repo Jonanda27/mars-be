@@ -1,4 +1,9 @@
 const prisma = require('../config/db');
+const {
+  safeJsonParse,
+  isApronLocation,
+  getWitDateParts
+} = require('../utils/domainHelpers');
 
 exports.emergencyCheckin = async (data) => {
   const {
@@ -31,17 +36,17 @@ exports.emergencyCheckin = async (data) => {
       resolvedLocation = assetFound.jenis_aset;
     }
   } else {
-    const isApronType = parking_location.toLowerCase() === 'apron';
+    const isApronType = isApronLocation(parking_location);
     const asset = await prisma.assets.findFirst({
       where: {
-        jenis_aset: isApronType ? 'Apron' : 'Hanggar'
+        jenis_aset: { contains: isApronType ? 'Apron' : 'Hanggar', mode: 'insensitive' }
       }
     });
     resolvedAssetId = asset ? asset.id : (isApronType ? 2 : 1);
-    resolvedLocation = isApronType ? 'Apron' : 'Hanggar';
+    resolvedLocation = asset ? asset.jenis_aset : (isApronType ? 'Apron' : 'Hanggar');
   }
 
-  const isApron = resolvedLocation.toLowerCase() === 'apron';
+  const isApron = isApronLocation(resolvedLocation);
   const assetId = resolvedAssetId;
 
   // If contract_id is provided, use the emergency contract already validated by Dinas
@@ -56,9 +61,7 @@ exports.emergencyCheckin = async (data) => {
 
     tenant = contract.tenants;
 
-    const contractFasilitas = typeof contract.fasilitas === 'string'
-      ? JSON.parse(contract.fasilitas)
-      : (contract.fasilitas || {});
+    const contractFasilitas = safeJsonParse(contract.fasilitas, {});
 
     const regNo = (registration_number || contractFasilitas.registration_number || '').trim().toUpperCase();
     if (!regNo) throw new Error('Nomor Registrasi (Tail Number) wajib tersedia');
@@ -274,7 +277,33 @@ exports.emergencyCheckin = async (data) => {
 
 exports.createLogEntry = async (data) => {
   const { registration_number, tenant_id, asset_id, contract_id, application_id, entry_time, parking_location, notes, evidence_photo, officer_id } = data;
-  
+
+  if (application_id) {
+    const app = await prisma.rental_applications.findUnique({
+      where: { id: parseInt(application_id, 10) },
+      select: { id: true, status: true }
+    });
+    if (!app) {
+      throw new Error('Permohonan sewa tidak ditemukan');
+    }
+    if (['Selesai', 'Expired', 'Ditolak', 'Rejected', 'Batal', 'Dibatalkan', 'Cancelled'].includes(app.status)) {
+      throw new Error(`Permohonan berstatus "${app.status}" tidak dapat digunakan untuk Check-In.`);
+    }
+  }
+
+  if (contract_id) {
+    const contract = await prisma.contracts.findUnique({
+      where: { id: parseInt(contract_id, 10) },
+      select: { id: true, status: true }
+    });
+    if (!contract) {
+      throw new Error('Kontrak tidak ditemukan');
+    }
+    if (['Expired', 'Terminated', 'Rejected', 'Ditolak', 'Dibatalkan', 'Selesai'].includes(contract.status)) {
+      throw new Error(`Kontrak berstatus "${contract.status}" sudah tidak aktif dan tidak dapat digunakan untuk Check-In.`);
+    }
+  }
+
   return await prisma.operational_logs.create({
     data: {
       registration_number,
@@ -292,6 +321,124 @@ exports.createLogEntry = async (data) => {
   });
 };
 
+const TERMINAL_APPLICATION_STATUSES = [
+  'Selesai',
+  'Expired',
+  'Ditolak',
+  'Rejected',
+  'Batal',
+  'Dibatalkan',
+  'Cancelled'
+];
+
+const isIncidentalOrDailyApplication = (app) => {
+  const appType = (app.application_type || '').toLowerCase();
+  const scheme = (app.specific_needs?.rental_scheme || '').toLowerCase();
+
+  if (
+    appType.includes('mini') ||
+    appType.includes('insidental') ||
+    appType.includes('harian') ||
+    scheme.includes('insidental') ||
+    scheme.includes('harian')
+  ) {
+    return true;
+  }
+
+  if (!app.contract_id && app.start_date && app.end_date) {
+    const start = getWitDateParts(app.start_date).startOfDayUtc;
+    const end = getWitDateParts(app.end_date).startOfDayUtc;
+    const durationDays = Math.round((end.getTime() - start.getTime()) / (1000 * 60 * 60 * 24)) + 1;
+    return durationDays <= 7;
+  }
+
+  return false;
+};
+
+/**
+ * Opsi A: Sinkronisasi status rental_applications menjadi 'Selesai' setelah checkout
+ * hanya jika seluruh armada sudah Checked-Out dan (insidental/harian atau melewati end_date).
+ * Jika masih dalam masa kontrak aktif (<= end_date), status tetap dipertahankan.
+ */
+const syncApplicationStatusOnCheckout = async (rentalApplicationId, exitTime = new Date()) => {
+  if (!rentalApplicationId) return null;
+
+  const app = await prisma.rental_applications.findUnique({
+    where: { id: Number(rentalApplicationId) },
+    include: { contracts: true }
+  });
+
+  if (!app || TERMINAL_APPLICATION_STATUSES.includes(app.status)) {
+    return null;
+  }
+
+  // 1. Pastikan tidak ada armada pada permohonan ini yang masih parkir (exit_time: null)
+  const activeLogsCount = await prisma.operational_logs.count({
+    where: {
+      application_id: app.id,
+      exit_time: null
+    }
+  });
+  if (activeLogsCount > 0) {
+    return { updated: false, status: app.status };
+  }
+
+  // 2. Pastikan tidak ada jadwal penerbangan aktif/tertunda pada kontrak atau armada permohonan ini
+  if (app.contract_id) {
+    const activeContractSchedules = await prisma.flight_schedules.count({
+      where: {
+        contract_id: app.contract_id,
+        status: { in: ['Menunggu Verifikasi Petugas', 'Disetujui', 'Checked-In'] }
+      }
+    });
+    if (activeContractSchedules > 0) {
+      return { updated: false, status: app.status };
+    }
+  } else {
+    const aircraftDetails = Array.isArray(app.specific_needs?.aircraft_details)
+      ? app.specific_needs.aircraft_details
+      : [];
+    const regNumbers = aircraftDetails
+      .map((a) => String(a?.registration_number || '').trim())
+      .filter(Boolean);
+
+    if (regNumbers.length > 0) {
+      const pendingRegSchedules = await prisma.flight_schedules.count({
+        where: {
+          tenant_id: app.tenant_id,
+          registration_number: { in: regNumbers },
+          status: { in: ['Menunggu Verifikasi Petugas', 'Disetujui', 'Checked-In'] }
+        }
+      });
+      if (pendingRegSchedules > 0) {
+        return { updated: false, status: app.status };
+      }
+    }
+  }
+
+  // 3. Cek apakah bersifat insidental/harian atau sudah melewati end_date (WIT)
+  const exitDay = getWitDateParts(exitTime).startOfDayUtc;
+
+  const effectiveEndDate = app.contracts?.end_date || app.end_date;
+  let isPastEndDate = false;
+  if (effectiveEndDate) {
+    const endDay = getWitDateParts(effectiveEndDate).startOfDayUtc;
+    isPastEndDate = exitDay.getTime() > endDay.getTime();
+  }
+
+  if (isIncidentalOrDailyApplication(app) || isPastEndDate) {
+    await prisma.rental_applications.update({
+      where: { id: app.id },
+      data: { status: 'Selesai' }
+    });
+    return { updated: true, status: 'Selesai' };
+  }
+
+  return { updated: false, status: app.status };
+};
+
+exports.syncApplicationStatusOnCheckout = syncApplicationStatusOnCheckout;
+
 exports.updateLogExit = async (id, data) => {
   const { exit_time, notes } = data;
   const log = await prisma.operational_logs.findUnique({ 
@@ -303,46 +450,56 @@ exports.updateLogExit = async (id, data) => {
     throw new Error('Log not found');
   }
 
+  if (log.exit_time) {
+    throw new Error('Armada pada log ini sudah di-checkout sebelumnya');
+  }
+
   const actualExitTime = new Date(exit_time || new Date());
-  
+  const entryWit = getWitDateParts(log.entry_time);
+  const exitWit = getWitDateParts(actualExitTime);
+
   let is_overnight = false;
-  const entryHour = log.entry_time.getHours();
-  const exitHour = actualExitTime.getHours();
-  if (actualExitTime.toDateString() !== log.entry_time.toDateString() || exitHour >= 17) {
+  if (exitWit.dateKey !== entryWit.dateKey || exitWit.hour >= 17) {
     is_overnight = true;
   }
-  
+
   let is_overstay = false;
   let overstay_days = 0;
 
   const billingService = require('./billingService');
 
-  // Check overstay against rental_applications (booking) end_date
+  // Check overstay against rental_applications (booking) end_date in WIT
   if (log.rental_applications && log.rental_applications.end_date) {
-    const bookingEnd = new Date(log.rental_applications.end_date);
-    const actualExitDate = new Date(actualExitTime);
-    actualExitDate.setHours(0,0,0,0);
-    const bookingEndDate = new Date(bookingEnd);
-    bookingEndDate.setHours(0,0,0,0);
-    
-    if (actualExitDate.getTime() > bookingEndDate.getTime()) {
+    const bookingEndWit = getWitDateParts(log.rental_applications.end_date);
+    if (exitWit.startOfDayUtc.getTime() > bookingEndWit.startOfDayUtc.getTime()) {
       is_overstay = true;
-      const diffTime = Math.abs(actualExitDate.getTime() - bookingEndDate.getTime());
-      overstay_days = Math.ceil(diffTime / (1000 * 60 * 60 * 24)); 
+      const diffTime = exitWit.startOfDayUtc.getTime() - bookingEndWit.startOfDayUtc.getTime();
+      overstay_days = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
     }
   }
 
   // Calculate parking fee (amount) based on logic
   let aircraft_type_id = null;
   if (log.rental_applications && log.rental_applications.specific_needs) {
-     const specificNeeds = log.rental_applications.specific_needs;
-     if (Array.isArray(specificNeeds.aircraft_details) && specificNeeds.aircraft_details.length > 0) {
-        aircraft_type_id = specificNeeds.aircraft_details[0].aircraft_type_id;
-     }
+    const specificNeeds = safeJsonParse(log.rental_applications.specific_needs, {});
+    if (Array.isArray(specificNeeds.aircraft_details) && specificNeeds.aircraft_details.length > 0) {
+      const matchedDetail = log.registration_number
+        ? specificNeeds.aircraft_details.find((d) => d.registration_number === log.registration_number)
+        : null;
+      aircraft_type_id = (matchedDetail || specificNeeds.aircraft_details[0]).aircraft_type_id || null;
+    }
+  }
+  if (!aircraft_type_id && log.registration_number) {
+    const aircraftRec = await prisma.aircrafts.findUnique({
+      where: { registration_number: log.registration_number }
+    });
+    aircraft_type_id = aircraftRec?.aircraft_type_id || null;
   }
 
-  const total_nights = overstay_days > 0 ? overstay_days : 1;
-  const parkingFee = await billingService.calculateParkingFee(log.parking_location || 'Hanggar', is_overnight, aircraft_type_id, total_nights);
+  const actualNights = is_overnight
+    ? Math.max(1, Math.round((exitWit.startOfDayUtc.getTime() - entryWit.startOfDayUtc.getTime()) / (1000 * 60 * 60 * 24)))
+    : 0;
+  const parkingFee = await billingService.calculateParkingFee(log.parking_location || 'Hanggar', is_overnight, aircraft_type_id, actualNights);
 
   const updatedLog = await prisma.operational_logs.update({
     where: { id: parseInt(id) },
@@ -365,11 +522,51 @@ exports.updateLogExit = async (id, data) => {
   } else if (log.registration_number) {
     await prisma.flight_schedules.updateMany({
       where: {
+        tenant_id: log.tenant_id,
         registration_number: log.registration_number,
+        ...(log.contract_id && { contract_id: log.contract_id }),
         status: { in: ['Checked-In', 'Disetujui'] }
       },
       data: { status: 'Checked-Out' }
     }).catch(err => console.error('Failed to update schedule status by regNo to Checked-Out on exit:', err));
+  }
+
+  // Sinkronisasi status rental_applications (Opsi A: Selesai jika semua armada Checked-Out & insidental/lewat end_date)
+  let appSyncResult = null;
+  if (log.application_id) {
+    appSyncResult = await syncApplicationStatusOnCheckout(log.application_id, actualExitTime)
+      .catch(err => {
+        console.error('Failed to sync rental_application status on exit:', err);
+        return null;
+      });
+  }
+
+  // Lepaskan status pesawat ('In Use' -> 'Active') jika tidak terikat kontrak aktif atau permohonan sudah Selesai
+  if (log.registration_number) {
+    const shouldReleaseAircraft = !log.contract_id || appSyncResult?.status === 'Selesai';
+    if (shouldReleaseAircraft) {
+      const otherOpenLogs = await prisma.operational_logs.count({
+        where: {
+          tenant_id: log.tenant_id,
+          registration_number: log.registration_number,
+          exit_time: null,
+          id: { not: updatedLog.id }
+        }
+      });
+      if (otherOpenLogs === 0) {
+        await prisma.aircrafts.updateMany({
+          where: {
+            tenant_id: log.tenant_id,
+            registration_number: log.registration_number,
+            status: 'In Use'
+          },
+          data: {
+            asset_id: null,
+            status: 'Active'
+          }
+        }).catch(err => console.error('Failed to release aircraft status on exit:', err));
+      }
+    }
   }
 
   return updatedLog;

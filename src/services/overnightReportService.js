@@ -1,13 +1,15 @@
 const prisma = require('../config/db');
+const { safeJsonParse, isMiniAirportType, getWitDateParts } = require('../utils/domainHelpers');
 
 /**
  * Get active checked-in aircrafts to populate today's overnight checklist (Opsi A)
  */
 exports.getTodayDraftRoster = async (reportDateStr) => {
   const targetDate = reportDateStr ? new Date(reportDateStr) : new Date();
+  const targetWit = getWitDateParts(targetDate);
 
   // Find all active check-in logs where exit_time is null
-  const activeLogs = await prisma.operational_logs.findMany({
+  const rawActiveLogs = await prisma.operational_logs.findMany({
     where: {
       exit_time: null
     },
@@ -25,19 +27,43 @@ exports.getTodayDraftRoster = async (reportDateStr) => {
     orderBy: { entry_time: 'desc' }
   });
 
+  // Exclude Mini Airport logs from Mozes Kilangin overnight checklist
+  const activeLogs = rawActiveLogs.filter((log) => {
+    const isMiniApp = isMiniAirportType(log.rental_applications?.application_type);
+    const hasMiniNote = String(log.notes || '').toLowerCase().includes('mini airport');
+    return !isMiniApp && !hasMiniNote;
+  });
+
+  // Batch lookup aircraft types from prisma.aircrafts as fallback
+  const regNumbers = [...new Set(activeLogs.map((l) => l.registration_number).filter(Boolean))];
+  const aircraftMap = new Map();
+  if (regNumbers.length > 0) {
+    const aircraftRecords = await prisma.aircrafts.findMany({
+      where: { registration_number: { in: regNumbers } },
+      include: { aircraft_types: true }
+    });
+    for (const ac of aircraftRecords) {
+      aircraftMap.set(ac.registration_number.toUpperCase(), ac);
+    }
+  }
+
   // Format into clean candidate roster
   const candidateRoster = activeLogs.map((log) => {
     let aircraftType = null;
     if (log.rental_applications?.specific_needs) {
-      const spec = log.rental_applications.specific_needs;
+      const spec = safeJsonParse(log.rental_applications.specific_needs, {});
       if (Array.isArray(spec.aircraft_details) && spec.aircraft_details.length > 0) {
         const found = spec.aircraft_details.find(
-          (a) => (a.registration_number || '').toUpperCase() === log.registration_number.toUpperCase()
+          (a) => (a.registration_number || '').toUpperCase() === (log.registration_number || '').toUpperCase()
         );
         if (found) {
           aircraftType = found.custom_type_name || found.aircraft_types?.jenis_pesawat || found.aircraft_type;
         }
       }
+    }
+    if (!aircraftType && log.registration_number) {
+      const ac = aircraftMap.get(log.registration_number.toUpperCase());
+      aircraftType = ac?.aircraft_types?.jenis_pesawat || ac?.tipe_pesawat || null;
     }
 
     return {
@@ -56,17 +82,11 @@ exports.getTodayDraftRoster = async (reportDateStr) => {
     };
   });
 
-  // Check if a report for this date already exists
-  const startOfDay = new Date(targetDate);
-  startOfDay.setHours(0, 0, 0, 0);
-  const endOfDay = new Date(targetDate);
-  endOfDay.setHours(23, 59, 59, 999);
-
   const existingReport = await prisma.daily_overnight_reports.findFirst({
     where: {
       report_date: {
-        gte: startOfDay,
-        lte: endOfDay
+        gte: targetWit.startOfDayUtc,
+        lte: targetWit.endOfDayUtc
       }
     },
     include: {
@@ -83,7 +103,7 @@ exports.getTodayDraftRoster = async (reportDateStr) => {
   });
 
   return {
-    report_date: targetDate.toISOString().split('T')[0],
+    report_date: targetWit.dateKey,
     is_already_submitted: Boolean(existingReport),
     existing_report: existingReport || null,
     candidate_roster: candidateRoster
@@ -95,7 +115,7 @@ exports.getTodayDraftRoster = async (reportDateStr) => {
  */
 exports.submitDailyOvernightReport = async (officerId, payload, filesMap) => {
   const { report_date, general_notes, items_json } = payload;
-  const parsedItems = typeof items_json === 'string' ? JSON.parse(items_json) : (items_json || []);
+  const parsedItems = safeJsonParse(items_json, []);
 
   if (!Array.isArray(parsedItems) || parsedItems.length === 0) {
     throw new Error('Minimal harus ada satu data armada pada laporan tutup hari.');
@@ -142,7 +162,7 @@ exports.submitDailyOvernightReport = async (officerId, payload, filesMap) => {
     const itemsData = stayingItems.map((item) => ({
       report_id: report.id,
       operational_log_id: item.operational_log_id ? Number.parseInt(item.operational_log_id, 10) : null,
-      registration_number: item.registration_number.toUpperCase().trim(),
+      registration_number: String(item.registration_number || '').toUpperCase().trim(),
       tenant_id: item.tenant_id ? Number.parseInt(item.tenant_id, 10) : null,
       asset_id: item.asset_id ? Number.parseInt(item.asset_id, 10) : null,
       aircraft_type: item.aircraft_type || null,
