@@ -14,8 +14,8 @@ router.post('/tenant/:id/extend', authMiddleware, authorizeRoles('tenant'), cont
 router.post('/tenant/:id/upload-signature', authMiddleware, authorizeRoles('tenant'), upload.single('signature_file'), contractController.uploadSignature);
 
 // Emergency Contracts (PKS Pendaratan Darurat)
-router.get('/emergency-active', authMiddleware, authorizeRoles('petugas', 'petugas_mini_airport', 'admin', 'admin_mini_airport', 'superadmin', 'dinas', 'kepala dinas'), contractController.getEmergencyActiveContracts);
-router.post('/emergency', authMiddleware, authorizeRoles('admin', 'admin_mini_airport', 'superadmin', 'dinas', 'kepala dinas'), contractController.createEmergencyContract);
+router.get('/emergency-active', authMiddleware, authorizeRoles(...ROLE_GROUPS.FIELD_REKAP_READ), contractController.getEmergencyActiveContracts);
+router.post('/emergency', authMiddleware, authorizeRoles('admin', 'admin_mini_airport', ...ROLE_GROUPS.DISHUB_ALL_ACCESS), contractController.createEmergencyContract);
 
 // Admin, Dinas, Struktural & Auditor Read-Only Routes
 router.get('/', authMiddleware, authorizeRoles(...ROLE_GROUPS.FINANCIAL_REPORT_READ), contractController.getAllContracts);

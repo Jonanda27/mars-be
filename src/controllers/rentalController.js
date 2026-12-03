@@ -1,5 +1,6 @@
 const rentalService = require('../services/rentalService');
 const { notifyRole, createNotification, getTenantUserId } = require('./notificationController');
+const { ROLE_GROUPS } = require('../utils/roleMatrix');
 const prisma = require('../config/db');
 const { filterApplicationsByScope, getAdminScope, classifyApplication } = require('../utils/adminScope');
 
@@ -219,7 +220,7 @@ exports.getTenantApplications = async (req, res, next) => {
 exports.getAllApplications = async (req, res, next) => {
   try {
     const userRole = (req.user?.role || '').toLowerCase();
-    const isGlobal = ['superadmin', 'kepala dinas', 'dinas'].includes(userRole);
+    const isGlobal = ROLE_GROUPS.DISHUB_ALL_ACCESS.includes(userRole);
     const isAdminMini = userRole === 'admin_mini_airport';
 
     let airportId = null;
@@ -264,7 +265,7 @@ exports.getApplicationById = async (req, res, next) => {
       return res.status(200).json({ success: true, data: app });
     }
 
-    const isGlobal = ['superadmin', 'kepala dinas', 'dinas'].includes(userRole);
+    const isGlobal = ROLE_GROUPS.DISHUB_ALL_ACCESS.includes(userRole);
     if (!isGlobal) {
       let spec = app.specific_needs;
       if (typeof spec === 'string') {
@@ -327,7 +328,7 @@ exports.updateApplicationStatus = async (req, res, next) => {
     const targetMiniId = spec?.mini_airport_id || spec?.airport_id;
 
     const userRole = (req.user?.role || '').toLowerCase();
-    const isGlobal = ['superadmin', 'kepala dinas', 'dinas'].includes(userRole);
+    const isGlobal = ROLE_GROUPS.DISHUB_ALL_ACCESS.includes(userRole);
     if (!isGlobal) {
       if (req.user?.mini_airport_id) {
         if (!isMini || Number(targetMiniId) !== Number(req.user.mini_airport_id)) {

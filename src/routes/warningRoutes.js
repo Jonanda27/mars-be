@@ -11,9 +11,9 @@ router.get('/', authMiddleware, authorizeRoles(...ROLE_GROUPS.FINANCIAL_REPORT_R
 router.get('/tenant', authMiddleware, authorizeRoles('tenant'), warningController.getTenantWarnings);
 
 // Send warning letter email manually by Kasi Hanggar / Dinas / Bendahara
-router.post('/:id/send-email', authMiddleware, authorizeRoles(...ROLE_GROUPS.BILLING_MANAGERS, 'bendahara_penerima'), warningController.sendWarningEmail);
+router.post('/:id/send-email', authMiddleware, authorizeRoles(...ROLE_GROUPS.BILLING_MANAGERS, 'kepala_bidang', ...ROLE_GROUPS.TREASURY_ROLES), warningController.sendWarningEmail);
 
 // Trigger manual arrears check & notification generation (H-7, H+7, STRD)
-router.post('/trigger-check', authMiddleware, authorizeRoles(...ROLE_GROUPS.BILLING_MANAGERS, 'bendahara_penerima'), warningController.triggerWarningCheck);
+router.post('/trigger-check', authMiddleware, authorizeRoles(...ROLE_GROUPS.BILLING_MANAGERS, 'kepala_bidang', ...ROLE_GROUPS.TREASURY_ROLES), warningController.triggerWarningCheck);
 
 module.exports = router;
