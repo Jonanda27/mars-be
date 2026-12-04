@@ -11,10 +11,10 @@ router.get('/eligible-applications', protect, authorize('petugas', 'petugas_mini
 router.post('/', protect, authorize('petugas', 'petugas_mini_airport', 'admin', 'admin_mini_airport', 'superadmin', 'dinas'), upload.single('evidence_photo'), miniAirportLogController.createMiniAirportLog);
 
 // 3. Ambil daftar log Mini Airport yang belum terbit SKRD (untuk Dinas / Admin)
-router.get('/unbilled', protect, authorize('admin', 'admin_mini_airport', 'superadmin', 'dinas', 'kepala dinas', 'petugas', 'petugas_mini_airport'), miniAirportLogController.getUnbilledLogs);
+router.get('/unbilled', protect, authorize('admin', 'admin_mini_airport', 'superadmin', 'dinas', 'kepala dinas', 'sekretaris', 'kepala_bidang', 'kasi_hanggar', 'petugas', 'petugas_mini_airport', 'pengawas_rekap'), miniAirportLogController.getUnbilledLogs);
 
 // 4. Ambil semua riwayat log Mini Airport
-router.get('/', protect, authorize('admin', 'admin_mini_airport', 'superadmin', 'dinas', 'kepala dinas', 'petugas', 'petugas_mini_airport'), miniAirportLogController.getAllLogs);
+router.get('/', protect, authorize('admin', 'admin_mini_airport', 'superadmin', 'dinas', 'kepala dinas', 'sekretaris', 'kepala_bidang', 'kasi_hanggar', 'petugas', 'petugas_mini_airport', 'pengawas_rekap'), miniAirportLogController.getAllLogs);
 
 // 5. Petugas Lapangan mencatat checkout (lepas landas)
 router.patch('/:id/checkout', protect, authorize('petugas', 'petugas_mini_airport', 'admin', 'admin_mini_airport', 'superadmin', 'dinas'), upload.single('exit_photo'), miniAirportLogController.checkoutMiniAirportLog);
