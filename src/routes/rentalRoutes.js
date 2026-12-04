@@ -15,10 +15,10 @@ router.get('/approved', authMiddleware, rentalController.getApprovedApplications
 router.get('/mini-airport/stand-availability', authMiddleware, rentalController.getMiniAirportStandAvailability);
 
 // Lease Extension Routes (placed before /:id)
-router.get('/extensions/pending', authMiddleware, authorizeRoles('admin', 'admin_mini_airport', 'superadmin', 'kepala dinas', 'dinas', 'petugas', 'petugas_lapangan'), rentalController.getPendingExtensions);
+router.get('/extensions/pending', authMiddleware, authorizeRoles(...ROLE_GROUPS.FIELD_REKAP_READ, 'sekretaris', 'petugas_lapangan'), rentalController.getPendingExtensions);
 router.get('/assets-availability', authMiddleware, rentalController.getAssetAvailabilityForExtension);
 router.post('/:id/request-extension', authMiddleware, authorizeRoles('tenant', 'admin'), rentalController.requestExtension);
-router.post('/:id/review-extension', authMiddleware, authorizeRoles('admin', 'admin_mini_airport', 'superadmin', 'dinas', 'kepala dinas', 'petugas', 'petugas_lapangan'), rentalController.reviewExtension);
+router.post('/:id/review-extension', authMiddleware, authorizeRoles(...ROLE_GROUPS.FIELD_REKAP_READ, 'sekretaris', 'petugas_lapangan'), rentalController.reviewExtension);
 
 router.get('/:id', authMiddleware, rentalController.getApplicationById);
 router.put('/:id/status', authMiddleware, authorizeRoles(...ROLE_GROUPS.SLOT_APPROVERS, 'sekretaris', 'kasi_hanggar'), rentalController.updateApplicationStatus);

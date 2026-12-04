@@ -2,21 +2,22 @@ const express = require('express');
 const router = express.Router();
 const overnightReportController = require('../controllers/overnightReportController');
 const { authMiddleware, authorizeRoles } = require('../middlewares/authMiddleware');
+const { ROLE_GROUPS } = require('../utils/roleMatrix');
 const upload = require('../middlewares/upload');
 
-// Get candidate roster for today's overnight checklist (Petugas)
+// Get candidate roster for today's overnight checklist (Petugas & Pengawas Rekap)
 router.get(
   '/draft-today',
   authMiddleware,
-  authorizeRoles('petugas', 'admin', 'superadmin'),
+  authorizeRoles('petugas', 'pengawas_rekap', 'admin', 'superadmin'),
   overnightReportController.getTodayDraftRoster
 );
 
-// Submit daily overnight report with mandatory photos (Petugas)
+// Submit daily overnight report with mandatory photos (Petugas & Pengawas Rekap)
 router.post(
   '/',
   authMiddleware,
-  authorizeRoles('petugas', 'admin', 'superadmin'),
+  authorizeRoles('petugas', 'pengawas_rekap', 'admin', 'superadmin'),
   upload.any(),
   overnightReportController.submitDailyOvernightReport
 );
@@ -25,7 +26,7 @@ router.post(
 router.get(
   '/',
   authMiddleware,
-  authorizeRoles('petugas', 'admin', 'superadmin', 'dinas', 'kepala dinas'),
+  authorizeRoles(...ROLE_GROUPS.FIELD_REKAP_READ),
   overnightReportController.getAllOvernightReports
 );
 
@@ -33,7 +34,7 @@ router.get(
 router.get(
   '/:id',
   authMiddleware,
-  authorizeRoles('petugas', 'admin', 'superadmin', 'dinas', 'kepala dinas'),
+  authorizeRoles(...ROLE_GROUPS.FIELD_REKAP_READ),
   overnightReportController.getOvernightReportById
 );
 

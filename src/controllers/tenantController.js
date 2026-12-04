@@ -1,5 +1,6 @@
 const tenantService = require('../services/tenantService');
 const { normalizeRole } = require('../middlewares/authMiddleware');
+const { ROLE_GROUPS } = require('../utils/roleMatrix');
 const { createNotification, notifyRole, getTenantUserId } = require('./notificationController');
 
 exports.getTenants = async (req, res, next) => {
@@ -31,7 +32,7 @@ const checkTenantAccess = (targetTenantId, user, res, allowStaffRoles) => {
 
 exports.getTenant = async (req, res, next) => {
   try {
-    if (!checkTenantAccess(req.params.id, req.user, res, ['admin', 'admin_mini_airport', 'superadmin', 'dinas', 'kepala dinas', 'bendahara_penerima', 'bapenda', 'petugas', 'petugas_mini_airport'])) return;
+    if (!checkTenantAccess(req.params.id, req.user, res, [...ROLE_GROUPS.FINANCIAL_REPORT_READ, 'petugas', 'petugas_mini_airport', 'pengawas_rekap'])) return;
     const tenant = await tenantService.fetchTenantById(req.params.id);
     res.status(200).json({ success: true, data: tenant });
   } catch (error) {
