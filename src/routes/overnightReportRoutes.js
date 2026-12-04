@@ -9,7 +9,7 @@ const upload = require('../middlewares/upload');
 router.get(
   '/draft-today',
   authMiddleware,
-  authorizeRoles('petugas', 'pengawas_rekap', 'admin', 'superadmin'),
+  authorizeRoles(...ROLE_GROUPS.FIELD_REKAP_READ),
   overnightReportController.getTodayDraftRoster
 );
 
@@ -17,7 +17,7 @@ router.get(
 router.post(
   '/',
   authMiddleware,
-  authorizeRoles('petugas', 'pengawas_rekap', 'admin', 'superadmin'),
+  authorizeRoles(...ROLE_GROUPS.FIELD_REKAP_READ),
   upload.any(),
   overnightReportController.submitDailyOvernightReport
 );

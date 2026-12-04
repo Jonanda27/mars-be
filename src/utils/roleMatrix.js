@@ -26,8 +26,8 @@ const ROLE_GROUPS = Object.freeze({
   // Pengawas Lapangan 1-3 (rilis pesawat masuk/keluar & dokumentasi)
   FIELD_CHECKIN_OPS: ['petugas', 'petugas_mini_airport', 'admin', 'admin_mini_airport', 'superadmin', 'dinas', 'kepala dinas', 'kepala_bidang'],
 
-  // Pengawas Lapangan 1-4 (termasuk Pengawas Lapangan 4 / Rekky untuk rekap bulanan)
-  FIELD_REKAP_READ: ['petugas', 'petugas_mini_airport', 'pengawas_rekap', 'admin', 'admin_mini_airport', 'superadmin', 'dinas', 'kepala dinas', 'kepala_bidang', 'kasi_hanggar'],
+  // Pengawas Lapangan 1-4 (termasuk Pengawas Lapangan 4 / Rekky untuk rekap bulanan) + Pimpinan Dishub
+  FIELD_REKAP_READ: ['petugas', 'petugas_mini_airport', 'pengawas_rekap', 'admin', 'admin_mini_airport', 'superadmin', 'dinas', 'kepala dinas', 'sekretaris', 'kepala_bidang', 'kasi_hanggar'],
 
   // Bendahara Penerima & Pembantu Bendahara Penerima
   TREASURY_ROLES: ['bendahara_penerima', 'pembantu_bendahara'],

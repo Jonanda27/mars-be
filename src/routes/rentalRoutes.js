@@ -22,9 +22,9 @@ router.post('/:id/review-extension', authMiddleware, authorizeRoles(...ROLE_GROU
 
 router.get('/:id', authMiddleware, rentalController.getApplicationById);
 router.put('/:id/status', authMiddleware, authorizeRoles(...ROLE_GROUPS.SLOT_APPROVERS, 'sekretaris', 'kasi_hanggar'), rentalController.updateApplicationStatus);
-router.patch('/:id/verify-letter', authMiddleware, authorizeRoles(...ROLE_GROUPS.SURAT_APPROVERS, 'admin', 'admin_mini_airport', 'dinas'), rentalController.verifyLetter);
+router.patch('/:id/verify-letter', authMiddleware, authorizeRoles(...ROLE_GROUPS.SURAT_APPROVERS, ...ROLE_GROUPS.DISHUB_ALL_ACCESS, 'admin', 'admin_mini_airport'), rentalController.verifyLetter);
 router.patch('/:id/complete-details', authMiddleware, authorizeRoles('tenant'), rentalController.completeDetails);
-router.patch('/:id/approve-kadis', authMiddleware, authorizeRoles(...ROLE_GROUPS.SURAT_APPROVERS, 'dinas', 'admin', 'admin_mini_airport'), rentalController.approveByKadis);
+router.patch('/:id/approve-kadis', authMiddleware, authorizeRoles(...ROLE_GROUPS.SURAT_APPROVERS, ...ROLE_GROUPS.DISHUB_ALL_ACCESS, 'admin', 'admin_mini_airport'), rentalController.approveByKadis);
 router.post('/:id/upload-signature', authMiddleware, authorizeRoles('tenant', 'admin', 'admin_mini_airport', 'superadmin', 'dinas'), upload.single('signature_file'), rentalController.uploadSignature);
 router.post('/:id/upload-payung-signature', authMiddleware, authorizeRoles('tenant'), upload.single('signature_file'), rentalController.uploadPayungSignature);
 router.post('/:id/upload-letter', authMiddleware, authorizeRoles('tenant'), upload.single('official_letter'), rentalController.uploadOfficialLetter);
