@@ -3,7 +3,7 @@ const router = express.Router();
 const parkingController = require('../controllers/parkingController');
 const { authMiddleware, authorizeExactRoles } = require('../middlewares/authMiddleware');
 
-// Semua rute parkir manual membutuhkan autentikasi & otorisasi staf internal UPBU/Dishub
+// Semua rute parkir manual membutuhkan autentikasi & otorisasi staf internal Bandara/Dishub
 router.use(authMiddleware);
 router.use(authorizeExactRoles('admin', 'superadmin', 'dinas', 'kepala dinas'));
 

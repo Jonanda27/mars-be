@@ -9,7 +9,7 @@ const upload = require('../middlewares/upload');
 router.get('/', newsController.getPublishedNews);
 
 // Admin & Dishub CRUD endpoints
-const NEWS_MANAGERS = ['admin', 'admin_mini_airport', ...ROLE_GROUPS.DISHUB_ALL_ACCESS];
+const NEWS_MANAGERS = ['admin', ...ROLE_GROUPS.DISHUB_ALL_ACCESS];
 router.get('/admin', authMiddleware, authorizeRoles(...NEWS_MANAGERS), newsController.getAllNews);
 router.post('/', authMiddleware, authorizeRoles(...NEWS_MANAGERS), upload.single('news_image'), newsController.createNews);
 router.put('/:id', authMiddleware, authorizeRoles(...NEWS_MANAGERS), upload.single('news_image'), newsController.updateNews);

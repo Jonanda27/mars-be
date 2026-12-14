@@ -45,6 +45,7 @@ router.post('/login', loginLimiter, authController.login);
 router.post('/logout', authController.logout);
 router.get('/me', authMiddleware, authController.getMe);
 router.put('/profile', authMiddleware, authController.updateProfile);
+router.put('/change-password', authMiddleware, authController.changePassword);
 router.get('/officials', authMiddleware, authController.getOfficials);
 
 module.exports = router;

@@ -457,9 +457,11 @@ exports.updateLogExit = async (id, data) => {
   const actualExitTime = new Date(exit_time || new Date());
   const entryWit = getWitDateParts(log.entry_time);
   const exitWit = getWitDateParts(actualExitTime);
+  const durationMs = Math.max(0, actualExitTime.getTime() - new Date(log.entry_time).getTime());
+  const ONE_HOUR_MS = 60 * 60 * 1000;
 
   let is_overnight = false;
-  if (exitWit.dateKey !== entryWit.dateKey || exitWit.hour >= 17) {
+  if (exitWit.dateKey !== entryWit.dateKey || durationMs >= ONE_HOUR_MS) {
     is_overnight = true;
   }
 

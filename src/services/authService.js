@@ -104,7 +104,6 @@ exports.loginUser = async (username, password) => {
     include: {
       tenants: true,
       airports: true,
-      mini_airports: true,
     }
   });
 
@@ -128,10 +127,9 @@ exports.loginUser = async (username, password) => {
     username: user.username,
     role: user.role,
     airport_id: user.airport_id,
-    mini_airport_id: user.mini_airport_id,
-    airport_name: user.mini_airports ? user.mini_airports.nama_bandara : (user.airports ? user.airports.nama_bandara : null),
-    airport_code: user.mini_airports ? user.mini_airports.kode_bandara : (user.airports ? user.airports.kode_bandara : null),
-    airport_type: user.mini_airport_id ? 'mini' : (user.airport_id ? 'main' : null),
+    airport_name: user.airports ? user.airports.nama_bandara : null,
+    airport_code: user.airports ? user.airports.kode_bandara : null,
+    airport_type: user.airport_id ? 'main' : null,
     nama_lengkap: user.nama_lengkap || null,
     nip: user.nip || null,
     jabatan: user.jabatan || null,
@@ -161,7 +159,6 @@ exports.getUserProfile = async (userId) => {
     include: {
       tenants: true,
       airports: true,
-      mini_airports: true,
     }
   });
 
@@ -178,10 +175,9 @@ exports.getUserProfile = async (userId) => {
     username: user.username,
     role: user.role,
     airport_id: user.airport_id,
-    mini_airport_id: user.mini_airport_id,
-    airport_name: user.mini_airports ? user.mini_airports.nama_bandara : (user.airports ? user.airports.nama_bandara : null),
-    airport_code: user.mini_airports ? user.mini_airports.kode_bandara : (user.airports ? user.airports.kode_bandara : null),
-    airport_type: user.mini_airport_id ? 'mini' : (user.airport_id ? 'main' : null),
+    airport_name: user.airports ? user.airports.nama_bandara : null,
+    airport_code: user.airports ? user.airports.kode_bandara : null,
+    airport_type: user.airport_id ? 'main' : null,
     nama_lengkap: user.nama_lengkap || null,
     nip: user.nip || null,
     jabatan: user.jabatan || null,
@@ -258,4 +254,40 @@ exports.getOfficialProfiles = async () => {
     kepala_upbu: pickBest(['admin']),
     bendahara_dinas: (bendaharaProfile && bendaharaProfile.nama_lengkap) ? bendaharaProfile : (dinasProfile || bendaharaProfile)
   };
+};
+
+exports.changeUserPassword = async (userId, currentPassword, newPassword) => {
+  const user = await prisma.users.findUnique({
+    where: { id: userId },
+    select: { id: true, password_hash: true }
+  });
+
+  if (!user) {
+    const error = new Error('User tidak ditemukan');
+    error.statusCode = 404;
+    throw error;
+  }
+
+  const isMatch = await bcrypt.compare(currentPassword, user.password_hash);
+  if (!isMatch) {
+    const error = new Error('Password lama tidak sesuai');
+    error.statusCode = 400;
+    throw error;
+  }
+
+  if (currentPassword === newPassword) {
+    const error = new Error('Password baru tidak boleh sama dengan password lama');
+    error.statusCode = 400;
+    throw error;
+  }
+
+  const salt = await bcrypt.genSalt(10);
+  const password_hash = await bcrypt.hash(newPassword, salt);
+
+  await prisma.users.update({
+    where: { id: userId },
+    data: { password_hash }
+  });
+
+  return true;
 };

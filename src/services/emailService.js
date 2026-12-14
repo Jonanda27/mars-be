@@ -90,7 +90,7 @@ function buildOtpEmailTemplate({
                       Mimika Airport Revenue System
                     </h1>
                     <p style="color: rgba(255, 255, 255, 0.8); font-size: 11px; margin: 6px 0 0 0; letter-spacing: 0.5px;">
-                      UPBU Kelas I Mozes Kilangin Timika &bull; Dinas Perhubungan Kabupaten Mimika
+                      Bandara Mozes Kilangin Timika &bull; Dinas Perhubungan Kabupaten Mimika
                     </p>
                   </td>
                 </tr>
@@ -152,7 +152,7 @@ function buildOtpEmailTemplate({
                 ${footerNote}
               </p>
               <p style="font-size: 11px; color: #94a3b8; line-height: 1.5; margin: 0;">
-                Kantor UPBU Kelas I Mozes Kilangin &bull; Jl. Cenderawasih, Timika, Papua Tengah<br />
+                Kantor Bandara Mozes Kilangin &bull; Jl. Cenderawasih, Timika, Papua Tengah<br />
                 &copy; ${new Date().getFullYear()} Dinas Perhubungan Kabupaten Mimika. Hak Cipta Dilindungi.
               </p>
             </td>
@@ -181,7 +181,7 @@ exports.sendOtpEmail = async (to, otpCode, name = 'Mitra Baru') => {
         badgeBg: '#e0f2fe',
         badgeColor: '#0369a1',
         recipientName: name,
-        introParagraph: 'Terima kasih telah melakukan pendaftaran akun kemitraan di sistem <strong>MARS (Mimika Airport Revenue System)</strong> UPBU Mozes Kilangin Timika. Untuk memverifikasi keabsahan alamat email dan melanjutkan proses pendaftaran akun Anda, silakan masukkan kode OTP di bawah ini:',
+        introParagraph: 'Terima kasih telah melakukan pendaftaran akun kemitraan di sistem <strong>MARS (Mimika Airport Revenue System)</strong> Bandara Mozes Kilangin Timika. Untuk memverifikasi keabsahan alamat email dan melanjutkan proses pendaftaran akun Anda, silakan masukkan kode OTP di bawah ini:',
         otpCode: otpCode,
         validityMinutes: 5,
         benefitParagraph: 'Setelah verifikasi berhasil, akun Anda akan terdaftar untuk pengajuan layanan sewa fasilitas, pelaporan operasional armada/kargo, serta monitoring penerbitan e-SKRD resmi secara mandiri.',
@@ -237,14 +237,14 @@ exports.sendEmergencyInvoiceEmail = async ({ to, invoice, log, contract, payment
     const contractFasilitas = safeJsonParse(contract?.fasilitas, {});
 
     const mailOptions = {
-      from: '"UPBU Mozes Kilangin - Dishub Mimika" <noreply@mars.mimikakab.go.id>',
+      from: '"Bandara Mozes Kilangin - Dishub Mimika" <noreply@mars.mimikakab.go.id>',
       to: to,
       subject: `[e-SKRD Pendaratan Darurat] ${invoice.invoice_number} - ${log?.registration_number || 'Armada'}`,
       html: `
         <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; border: 1px solid #e0e0e0; border-radius: 8px; color: #333; background: #ffffff;">
           <div style="text-align: center; border-bottom: 2px solid #3c8dbc; padding-bottom: 16px; margin-bottom: 20px;">
             <h2 style="color: #1e3a8a; margin: 0; font-size: 20px; text-transform: uppercase;">Dinas Perhubungan Kabupaten Mimika</h2>
-            <h3 style="color: #3c8dbc; margin: 4px 0; font-size: 15px;">UPBU MOZES KILANGIN TIMIKA</h3>
+            <h3 style="color: #3c8dbc; margin: 4px 0; font-size: 15px;">BANDARA MOZES KILANGIN TIMIKA</h3>
             <p style="font-size: 12px; color: #666; margin: 4px 0;">Penerbitan Surat Ketetapan Retribusi Daerah (e-SKRD) Pendaratan Darurat</p>
           </div>
 
@@ -303,7 +303,7 @@ exports.sendEmergencyInvoiceEmail = async ({ to, invoice, log, contract, payment
 
           <hr style="border: none; border-top: 1px solid #e2e8f0; margin: 24px 0;" />
           <p style="font-size: 11px; color: #94a3b8; text-align: center; margin: 0;">
-            Pemberitahuan Otomatis &bull; Sistem Informasi Pendapatan Daerah (MARS) &bull; UPBU Mozes Kilangin Timika
+            Pemberitahuan Otomatis &bull; Sistem Informasi Pendapatan Daerah (MARS) &bull; Bandara Mozes Kilangin Timika
           </p>
         </div>
       `
@@ -353,7 +353,7 @@ exports.sendWarningLetterEmail = async ({ to, tenant, warning, invoice, pdfAttac
     <div style="text-align: center; border-bottom: 2px solid #000000; padding-bottom: 12px; margin-bottom: 18px;">
       <div style="font-size: 15px; font-weight: bold; letter-spacing: 1px; text-transform: uppercase;">PEMERINTAH KABUPATEN MIMIKA</div>
       <div style="font-size: 17px; font-weight: bold; text-transform: uppercase; margin: 2px 0;">DINAS PERHUBUNGAN</div>
-      <div style="font-size: 13px; font-weight: bold; text-transform: uppercase;">UPBU KELAS I MOZES KILANGIN TIMIKA</div>
+      <div style="font-size: 13px; font-weight: bold; text-transform: uppercase;">BANDARA MOZES KILANGIN TIMIKA</div>
       <div style="font-size: 11px; margin-top: 4px; font-family: Arial, sans-serif;">
         Jl. Bandara Mozes Kilangin, Timika, Kabupaten Mimika, Provinsi Papua Tengah
       </div>
@@ -398,7 +398,7 @@ exports.sendWarningLetterEmail = async ({ to, tenant, warning, invoice, pdfAttac
         Dengan hormat,
       </p>
       <p style="margin: 0 0 14px 0;">
-        Sehubungan dengan kewajiban pembayaran Retribusi Daerah atas pemanfaatan fasilitas di lingkungan UPBU Kelas I Mozes Kilangin Timika berdasarkan Peraturan Daerah Kabupaten Mimika Nomor 4 Tahun 2023 dan Peraturan Bupati Mimika Nomor 25 Tahun 2024 tentang Tata Cara Pemungutan Retribusi Daerah, bersama ini kami sampaikan rincian ketetapan retribusi daerah sebagai berikut:
+        Sehubungan dengan kewajiban pembayaran Retribusi Daerah atas pemanfaatan fasilitas di lingkungan Bandara Mozes Kilangin Timika berdasarkan Peraturan Daerah Kabupaten Mimika Nomor 4 Tahun 2023 dan Peraturan Bupati Mimika Nomor 25 Tahun 2024 tentang Tata Cara Pemungutan Retribusi Daerah, bersama ini kami sampaikan rincian ketetapan retribusi daerah sebagai berikut:
       </p>
 
       <table width="100%" cellspacing="0" cellpadding="6" border="1" style="border-collapse: collapse; border: 1px solid #000000; margin: 16px 0; font-size: 13px;">
@@ -431,7 +431,7 @@ exports.sendWarningLetterEmail = async ({ to, tenant, warning, invoice, pdfAttac
 
     <!-- Footer Catatan -->
     <div style="border-top: 1px solid #cccccc; margin-top: 24px; padding-top: 10px; font-size: 11px; color: #555555; font-family: Arial, sans-serif;">
-      Surat elektronik ini dikirimkan otomatis melalui Sistem Informasi Manajemen Aset &amp; Retribusi Daerah (MARS) &bull; UPBU Kelas I Mozes Kilangin Timika, Dinas Perhubungan Kabupaten Mimika. Berkas naskah dinas resmi terlampir pada email ini.
+      Surat elektronik ini dikirimkan otomatis melalui Sistem Informasi Manajemen Aset &amp; Retribusi Daerah (MARS) &bull; Bandara Mozes Kilangin Timika, Dinas Perhubungan Kabupaten Mimika. Berkas naskah dinas resmi terlampir pada email ini.
     </div>
 
   </div>
@@ -462,7 +462,7 @@ exports.sendHangarEntryPermitEmail = async ({ to, schedule, tenant, officer, pdf
     const qrCodeUrl = `https://api.qrserver.com/v1/create-qr-code/?size=130x130&data=${qrData}`;
 
     const mailOptions = {
-      from: `"Petugas Lapangan - UPBU Mozes Kilangin" <${fromEmail}>`,
+      from: `"Petugas Lapangan - Bandara Mozes Kilangin" <${fromEmail}>`,
       to: to,
       subject: `[IZIN MASUK DISETUJUI] Tiket Izin Masuk Hanggar ${schedule.schedule_number} - ${schedule.registration_number} (${tenant?.nama_perusahaan || 'Tenant'})`,
       attachments: pdfAttachment ? [pdfAttachment] : [],
@@ -491,7 +491,7 @@ exports.sendHangarEntryPermitEmail = async ({ to, schedule, tenant, officer, pdf
                       <span style="font-size: 13px; font-weight: 800; color: #ffffff; letter-spacing: 2px;">MARS AIRSIDE ACCESS</span>
                     </div>
                     <h1 style="color: #ffffff; font-size: 16px; font-weight: 700; margin: 0; letter-spacing: 0.5px; text-transform: uppercase;">
-                      UPBU KELAS I MOZES KILANGIN TIMIKA
+                      BANDARA MOZES KILANGIN TIMIKA
                     </h1>
                     <p style="color: rgba(255, 255, 255, 0.85); font-size: 11px; margin: 4px 0 0 0;">
                       Dinas Perhubungan Kabupaten Mimika &bull; Pelayanan Fasilitas Hanggar &amp; Apron
@@ -634,7 +634,7 @@ exports.sendHangarEntryPermitEmail = async ({ to, schedule, tenant, officer, pdf
           <tr>
             <td style="background-color: #f8fafc; border-top: 1px solid #e2e8f0; padding: 20px 24px; text-align: center;">
               <p style="font-size: 11px; color: #64748b; margin: 0 0 4px 0;">
-                Email ini dikirimkan secara otomatis oleh Sistem MARS UPBU Mozes Kilangin Timika.
+                Email ini dikirimkan secara otomatis oleh Sistem MARS Bandara Mozes Kilangin Timika.
               </p>
               <p style="font-size: 11px; color: #94a3b8; margin: 0;">
                 Jl. Bandara Mozes Kilangin, Timika, Kabupaten Mimika, Papua Tengah &bull; Layanan Informasi Operasional

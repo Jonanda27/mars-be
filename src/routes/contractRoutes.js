@@ -15,15 +15,15 @@ router.post('/tenant/:id/upload-signature', authMiddleware, authorizeRoles('tena
 
 // Emergency Contracts (PKS Pendaratan Darurat)
 router.get('/emergency-active', authMiddleware, authorizeRoles(...ROLE_GROUPS.FIELD_REKAP_READ), contractController.getEmergencyActiveContracts);
-router.post('/emergency', authMiddleware, authorizeRoles('admin', 'admin_mini_airport', ...ROLE_GROUPS.DISHUB_ALL_ACCESS), contractController.createEmergencyContract);
+router.post('/emergency', authMiddleware, authorizeRoles('admin', ...ROLE_GROUPS.DISHUB_ALL_ACCESS), contractController.createEmergencyContract);
 
 // Admin, Dinas, Struktural & Auditor Read-Only Routes
 router.get('/', authMiddleware, authorizeRoles(...ROLE_GROUPS.FINANCIAL_REPORT_READ), contractController.getAllContracts);
 router.get('/:id', authMiddleware, authorizeRoles(...ROLE_GROUPS.FINANCIAL_REPORT_READ), contractController.getContractById);
-router.put('/:id', authMiddleware, authorizeRoles('admin', 'admin_mini_airport', ...ROLE_GROUPS.DISHUB_ALL_ACCESS), contractController.updateContract);
-router.patch('/:id/approve-kadis', authMiddleware, authorizeRoles('admin', 'admin_mini_airport', ...ROLE_GROUPS.SURAT_APPROVERS, 'dinas'), upload.single('signed_file'), contractController.approveByKadis);
-router.patch('/:id/reject-kadis', authMiddleware, authorizeRoles('admin', 'admin_mini_airport', ...ROLE_GROUPS.SURAT_APPROVERS, 'dinas'), contractController.rejectByKadis);
-router.put('/:id/verify', authMiddleware, authorizeRoles('admin', 'admin_mini_airport', ...ROLE_GROUPS.DISHUB_ALL_ACCESS), contractController.verifyContract);
-router.put('/:id/terminate', authMiddleware, authorizeRoles('admin', 'admin_mini_airport', ...ROLE_GROUPS.DISHUB_ALL_ACCESS), contractController.terminateContract);
+router.put('/:id', authMiddleware, authorizeRoles('admin', ...ROLE_GROUPS.DISHUB_ALL_ACCESS), contractController.updateContract);
+router.patch('/:id/approve-kadis', authMiddleware, authorizeRoles('admin', ...ROLE_GROUPS.SURAT_APPROVERS, 'dinas'), upload.single('signed_file'), contractController.approveByKadis);
+router.patch('/:id/reject-kadis', authMiddleware, authorizeRoles('admin', ...ROLE_GROUPS.SURAT_APPROVERS, 'dinas'), contractController.rejectByKadis);
+router.put('/:id/verify', authMiddleware, authorizeRoles('admin', ...ROLE_GROUPS.DISHUB_ALL_ACCESS), contractController.verifyContract);
+router.put('/:id/terminate', authMiddleware, authorizeRoles('admin', ...ROLE_GROUPS.DISHUB_ALL_ACCESS), contractController.terminateContract);
 
 module.exports = router;

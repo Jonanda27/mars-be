@@ -41,11 +41,10 @@ const verifyToken = (req, res, next) => {
   }
 };
 
-const ADMIN_SUB_ROLES = ['admin_hanggar', 'admin_apron', 'admin_ruangan'];
+const ADMIN_SUB_ROLES = ['admin_hanggar_apron', 'admin_ruangan'];
 
 const normalizeRole = (r) => {
   const lower = (r || '').toLowerCase().trim();
-  if (lower === 'petugas lapangan mini airport' || lower === 'petugas_mini_airport') return 'petugas_mini_airport';
   if (lower === 'petugas lapangan' || lower === 'warden') return 'petugas';
   if (lower === 'super admin') return 'superadmin';
   if (lower === 'kadis') return 'kepala dinas';
@@ -53,16 +52,20 @@ const normalizeRole = (r) => {
   if (lower === 'kepala bidang' || lower === 'kabid' || lower === 'kepala_bidang') return 'kepala_bidang';
   if (lower === 'kepala seksi' || lower === 'kasi' || lower === 'pic hanggar' || lower === 'kasi_hanggar') return 'kasi_hanggar';
   if (lower === 'pengawas lapangan 4' || lower === 'pengawas rekap' || lower === 'pengawas_rekap') return 'pengawas_rekap';
-  if (lower === 'pembantu bendahara' || lower === 'pembantu bendahara penerima' || lower === 'pembantu_bendahara') return 'pembantu_bendahara';
-  if (lower === 'bendahara' || lower === 'bendahara penerima' || lower === 'bendahara_penerima') return 'bendahara_penerima';
+  if (lower === 'bendahara' || lower === 'bendahara penerima' || lower === 'bendahara_penerima' || lower === 'pembantu bendahara' || lower === 'pembantu bendahara penerima' || lower === 'pembantu_bendahara') return 'bendahara_penerima';
   if (lower === 'bapenda' || lower.includes('bapenda')) return 'bapenda';
-  if (lower === 'auditor') return 'auditor';
+  if (lower === 'apip' || lower === 'auditor' || lower === 'inspektorat' || lower.includes('apip')) return 'apip';
   if (lower === 'bpk') return 'bpk';
-  if (lower === 'inspektorat') return 'inspektorat';
-  if (lower === 'adminhanggar' || lower === 'adminhangar') return 'admin_hanggar';
-  if (lower === 'adminapron') return 'admin_apron';
+  if (
+    lower === 'admin_hanggar_apron' ||
+    lower === 'adminhanggarapron' ||
+    lower === 'admin_hanggar' ||
+    lower === 'adminhanggar' ||
+    lower === 'adminhangar' ||
+    lower === 'admin_apron' ||
+    lower === 'adminapron'
+  ) return 'admin_hanggar_apron';
   if (lower === 'adminruangan') return 'admin_ruangan';
-  if (lower === 'adminminiairport') return 'admin_mini_airport';
   return lower;
 };
 

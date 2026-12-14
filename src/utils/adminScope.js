@@ -2,8 +2,7 @@
  * Utility untuk Manajemen Scope Multi-Admin Bandara Mozes Kilangin & Mini Airport
  * Mendukung pembagian hak akses:
  * - Admin Umum Mozes Kilangin (admin)
- * - Admin Sewa Hanggar (admin_hanggar)
- * - Admin Sewa Apron (admin_apron)
+ * - Admin Sewa Hanggar & Apron (admin_hanggar_apron)
  * - Admin Sewa Ruangan (admin_ruangan)
  * - Admin Mini Airport (admin_mini_airport)
  * - Global (superadmin, dinas, kepala dinas)
@@ -20,8 +19,7 @@ const ADMIN_SCOPES = {
   GLOBAL: 'GLOBAL',
   ALL_MOZES: 'ALL_MOZES',
   MINI: 'MINI',
-  HANGGAR: 'HANGGAR',
-  APRON: 'APRON',
+  HANGGAR_APRON: 'HANGGAR_APRON',
   RUANGAN: 'RUANGAN'
 };
 
@@ -37,19 +35,20 @@ function getAdminScope(user) {
   if ([
     'superadmin', 'super admin', 'kepala dinas', 'kadis', 'sekretaris',
     'kepala_bidang', 'kepala bidang', 'kabid', 'kasi_hanggar', 'kepala seksi', 'pic hanggar',
-    'dinas', 'bendahara_penerima', 'bendahara', 'pembantu_bendahara', 'bapenda',
-    'auditor', 'bpk', 'inspektorat', 'pengawas_rekap'
+    'dinas', 'bendahara_penerima', 'bendahara', 'bapenda',
+    'apip', 'bpk', 'pengawas_rekap'
   ].includes(r)) {
     return ADMIN_SCOPES.GLOBAL;
   }
   if (r === 'admin_mini_airport' || r === 'adminminiairport' || (typeof user === 'object' && user?.mini_airport_id)) {
     return ADMIN_SCOPES.MINI;
   }
-  if (r === 'admin_hanggar' || r === 'adminhanggar' || r === 'adminhangar') {
-    return ADMIN_SCOPES.HANGGAR;
-  }
-  if (r === 'admin_apron' || r === 'adminapron') {
-    return ADMIN_SCOPES.APRON;
+  if ([
+    'admin_hanggar_apron', 'adminhanggarapron', 'admin hanggar apron',
+    'admin_hanggar', 'adminhanggar', 'adminhangar',
+    'admin_apron', 'adminapron'
+  ].includes(r)) {
+    return ADMIN_SCOPES.HANGGAR_APRON;
   }
   if (r === 'admin_ruangan' || r === 'adminruangan') {
     return ADMIN_SCOPES.RUANGAN;
@@ -147,12 +146,11 @@ function filterApplicationsByScope(apps, user) {
     return nonMiniApps;
   }
 
-  if (scope === ADMIN_SCOPES.HANGGAR) {
-    return nonMiniApps.filter(app => classifyApplication(app) === 'HANGGAR');
-  }
-
-  if (scope === ADMIN_SCOPES.APRON) {
-    return nonMiniApps.filter(app => classifyApplication(app) === 'APRON');
+  if (scope === ADMIN_SCOPES.HANGGAR_APRON) {
+    return nonMiniApps.filter(app => {
+      const cls = classifyApplication(app);
+      return cls === 'HANGGAR' || cls === 'APRON';
+    });
   }
 
   if (scope === ADMIN_SCOPES.RUANGAN) {
@@ -243,17 +241,10 @@ function filterContractsByScope(contracts, user) {
     return mozesContracts;
   }
 
-  if (scope === ADMIN_SCOPES.HANGGAR) {
+  if (scope === ADMIN_SCOPES.HANGGAR_APRON) {
     return mozesContracts.filter(c => {
       const cls = classifyContract(c);
-      return cls === 'HANGGAR' || cls === 'AVIATION_PAYUNG';
-    });
-  }
-
-  if (scope === ADMIN_SCOPES.APRON) {
-    return mozesContracts.filter(c => {
-      const cls = classifyContract(c);
-      return cls === 'APRON' || cls === 'AVIATION_PAYUNG';
+      return cls === 'HANGGAR' || cls === 'APRON' || cls === 'AVIATION_PAYUNG';
     });
   }
 
@@ -377,17 +368,10 @@ function filterInvoicesByScope(invoices, user) {
     return mozesInvoices;
   }
 
-  if (scope === ADMIN_SCOPES.HANGGAR) {
+  if (scope === ADMIN_SCOPES.HANGGAR_APRON) {
     return mozesInvoices.filter(inv => {
       const cat = classifyInvoiceCategory(inv);
-      return cat === 'HANGGAR' || cat === 'DENDA_HANGGAR';
-    });
-  }
-
-  if (scope === ADMIN_SCOPES.APRON) {
-    return mozesInvoices.filter(inv => {
-      const cat = classifyInvoiceCategory(inv);
-      return cat === 'APRON' || cat === 'DENDA_APRON';
+      return cat === 'HANGGAR' || cat === 'DENDA_HANGGAR' || cat === 'APRON' || cat === 'DENDA_APRON';
     });
   }
 
@@ -431,12 +415,11 @@ function filterAssetsByScope(assets, user) {
     return assets;
   }
 
-  if (scope === ADMIN_SCOPES.HANGGAR) {
-    return assets.filter(a => classifyAsset(a) === 'HANGGAR');
-  }
-
-  if (scope === ADMIN_SCOPES.APRON) {
-    return assets.filter(a => classifyAsset(a) === 'APRON');
+  if (scope === ADMIN_SCOPES.HANGGAR_APRON) {
+    return assets.filter(a => {
+      const cls = classifyAsset(a);
+      return cls === 'HANGGAR' || cls === 'APRON';
+    });
   }
 
   if (scope === ADMIN_SCOPES.RUANGAN) {
@@ -475,12 +458,11 @@ function filterOperationalLogsByScope(logs, user) {
     return logs;
   }
 
-  if (scope === ADMIN_SCOPES.HANGGAR) {
-    return logs.filter(l => classifyOperationalLog(l) === 'HANGGAR');
-  }
-
-  if (scope === ADMIN_SCOPES.APRON) {
-    return logs.filter(l => classifyOperationalLog(l) === 'APRON');
+  if (scope === ADMIN_SCOPES.HANGGAR_APRON) {
+    return logs.filter(l => {
+      const cls = classifyOperationalLog(l);
+      return cls === 'HANGGAR' || cls === 'APRON';
+    });
   }
 
   if (scope === ADMIN_SCOPES.RUANGAN) {

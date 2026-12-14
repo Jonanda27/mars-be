@@ -10,9 +10,8 @@ async function main() {
   const password_hash = await bcrypt.hash(defaultPassword, salt);
 
   const timAirport = await prisma.airports.findUnique({ where: { kode_bandara: 'TIM' } });
-  const ilagaAirport = await prisma.mini_airports.findUnique({ where: { kode_bandara: 'ILA' } });
-  const enarotaliAirport = await prisma.mini_airports.findUnique({ where: { kode_bandara: 'EWI' } });
-  const bilogaiAirport = await prisma.mini_airports.findUnique({ where: { kode_bandara: 'UGU' } });
+
+
 
   // 1 akun kanonik per role / unit kerja (tanpa duplikat)
   const usersData = [
@@ -21,7 +20,6 @@ async function main() {
       username: 'superadmin',
       role: 'superadmin',
       airport_id: null,
-      mini_airport_id: null,
       nama_lengkap: 'Super Administrator MARS',
       jabatan: 'Super Admin Sistem'
     },
@@ -31,67 +29,31 @@ async function main() {
       username: 'admin',
       role: 'admin',
       airport_id: timAirport?.id || null,
-      mini_airport_id: null,
-      nama_lengkap: 'Admin UPBU Mozes Kilangin',
+      nama_lengkap: 'Admin Bandara Mozes Kilangin',
       jabatan: 'Administrator Operasional Bandara'
     },
     {
-      username: 'adminhanggar',
-      role: 'admin_hanggar',
+      username: 'adminhanggarapron',
+      role: 'admin_hanggar_apron',
       airport_id: timAirport?.id || null,
-      mini_airport_id: null,
-      nama_lengkap: 'Admin Hanggar Mozes Kilangin',
-      jabatan: 'Admin Sewa Hanggar'
-    },
-    {
-      username: 'adminapron',
-      role: 'admin_apron',
-      airport_id: timAirport?.id || null,
-      mini_airport_id: null,
-      nama_lengkap: 'Admin Apron Mozes Kilangin',
-      jabatan: 'Admin Sewa Apron'
+      nama_lengkap: 'Admin Hanggar & Apron Mozes Kilangin',
+      jabatan: 'Admin Sewa Hanggar & Apron'
     },
     {
       username: 'adminruangan',
       role: 'admin_ruangan',
       airport_id: timAirport?.id || null,
-      mini_airport_id: null,
       nama_lengkap: 'Admin Ruangan Mozes Kilangin',
       jabatan: 'Admin Sewa Ruangan'
     },
 
-    // 3. Admin Mini Airport (Ilaga, Enarotali, Bilogai)
-    {
-      username: 'admin_ilaga',
-      role: 'admin_mini_airport',
-      airport_id: null,
-      mini_airport_id: ilagaAirport?.id || null,
-      nama_lengkap: 'Admin Mini Airport Ilaga',
-      jabatan: 'Admin Bandara Perintis Ilaga'
-    },
-    {
-      username: 'admin_enarotali',
-      role: 'admin_mini_airport',
-      airport_id: null,
-      mini_airport_id: enarotaliAirport?.id || null,
-      nama_lengkap: 'Admin Mini Airport Enarotali',
-      jabatan: 'Admin Bandara Perintis Enarotali'
-    },
-    {
-      username: 'admin_bilogai',
-      role: 'admin_mini_airport',
-      airport_id: null,
-      mini_airport_id: bilogaiAirport?.id || null,
-      nama_lengkap: 'Admin Mini Airport Bilogai',
-      jabatan: 'Admin Bandara Perintis Bilogai'
-    },
+
 
     // 4. Pengawas Lapangan Mozes Kilangin (1-3 Operasional & 4 Rekap Bulanan)
     {
       username: 'petugas',
       role: 'petugas',
       airport_id: timAirport?.id || null,
-      mini_airport_id: null,
       nama_lengkap: 'Pengawas Lapangan (Cyrilus / Boby / Ladjuma)',
       jabatan: 'Pengawas Lapangan Hanggar & Apron'
     },
@@ -99,43 +61,17 @@ async function main() {
       username: 'pengawas_rekap',
       role: 'pengawas_rekap',
       airport_id: timAirport?.id || null,
-      mini_airport_id: null,
       nama_lengkap: 'Rekky (Pengawas Lapangan 4)',
       jabatan: 'Pengawas Lapangan 4 / Rekap Realisasi Bulanan'
     },
 
-    // 5. Petugas Lapangan Mini Airport (Ilaga, Enarotali, Bilogai)
-    {
-      username: 'petugas_ilaga',
-      role: 'petugas_mini_airport',
-      airport_id: null,
-      mini_airport_id: ilagaAirport?.id || null,
-      nama_lengkap: 'Petugas Lapangan Ilaga',
-      jabatan: 'Petugas Bandara Perintis Ilaga'
-    },
-    {
-      username: 'petugas_enarotali',
-      role: 'petugas_mini_airport',
-      airport_id: null,
-      mini_airport_id: enarotaliAirport?.id || null,
-      nama_lengkap: 'Petugas Lapangan Enarotali',
-      jabatan: 'Petugas Bandara Perintis Enarotali'
-    },
-    {
-      username: 'petugas_bilogai',
-      role: 'petugas_mini_airport',
-      airport_id: null,
-      mini_airport_id: bilogaiAirport?.id || null,
-      nama_lengkap: 'Petugas Lapangan Bilogai',
-      jabatan: 'Petugas Bandara Perintis Bilogai'
-    },
+
 
     // 6. Struktural Dinas Perhubungan Kab. Mimika (POIN 3 & POIN 6)
     {
       username: 'dinas',
       role: 'dinas',
       airport_id: null,
-      mini_airport_id: null,
       nama_lengkap: 'Dinas Perhubungan Kab. Mimika',
       jabatan: 'Regulator Dinas Perhubungan'
     },
@@ -143,7 +79,6 @@ async function main() {
       username: 'kepala_dinas',
       role: 'kepala dinas',
       airport_id: null,
-      mini_airport_id: null,
       nama_lengkap: 'ALFASIAH, S.STP.,M.Si.',
       jabatan: 'Kepala Dinas Perhubungan Kabupaten Mimika',
       pangkat: 'Pembina Tk.I (IV/b)',
@@ -153,7 +88,6 @@ async function main() {
       username: 'sekretaris',
       role: 'sekretaris',
       airport_id: null,
-      mini_airport_id: null,
       nama_lengkap: 'DJOKO IRAWAN, E.E., M.M',
       jabatan: 'Sekretaris Dinas Perhubungan Kabupaten Mimika',
       pangkat: 'Pembina Tk. I (III/d)',
@@ -163,7 +97,6 @@ async function main() {
       username: 'kabid',
       role: 'kepala_bidang',
       airport_id: null,
-      mini_airport_id: null,
       nama_lengkap: 'Y. JEFRI PAWARA, S.T., M.Si',
       jabatan: 'Kepala Bidang Dinas Perhubungan Kabupaten Mimika',
       pangkat: 'Pembina (IV/a)',
@@ -173,63 +106,42 @@ async function main() {
       username: 'kasi_hanggar',
       role: 'kasi_hanggar',
       airport_id: null,
-      mini_airport_id: null,
       nama_lengkap: 'YASRIANI, S.E',
       jabatan: 'Kepala Seksi / PIC Hanggar',
       pangkat: 'Penata Tk. I (III/d)',
       nip: '19761231 200605 2 001'
     },
 
-    // 7. Bendahara Penerima, Pembantu Bendahara & BAPENDA
+    // 7. Bendahara Penerima & BAPENDA
     {
       username: 'bendahara',
       role: 'bendahara_penerima',
       airport_id: null,
-      mini_airport_id: null,
       nama_lengkap: 'Bendahara Penerima Dishub',
       jabatan: 'Bendahara Penerima'
-    },
-    {
-      username: 'pembantu_bendahara',
-      role: 'pembantu_bendahara',
-      airport_id: null,
-      mini_airport_id: null,
-      nama_lengkap: 'Pembantu Bendahara Penerima',
-      jabatan: 'Pembantu Bendahara Penerima'
     },
     {
       username: 'bapenda',
       role: 'bapenda',
       airport_id: null,
-      mini_airport_id: null,
       nama_lengkap: 'BAPENDA Kab. Mimika',
       jabatan: 'Badan Pendapatan Daerah'
     },
 
-    // 8. Akses Tamu Read-Only (Auditor, BPK, Inspektorat)
+    // 8. Akses Tamu Read-Only (APIP, BPK)
     {
-      username: 'auditor',
-      role: 'auditor',
+      username: 'apip',
+      role: 'apip',
       airport_id: null,
-      mini_airport_id: null,
-      nama_lengkap: 'Auditor Internal',
-      jabatan: 'Auditor (Akses Tamu Read-Only)'
+      nama_lengkap: 'APIP (Aparat Pengawasan Internal Pemerintah)',
+      jabatan: 'APIP / Auditor Internal & Inspektorat (Tamu Read-Only)'
     },
     {
       username: 'bpk',
       role: 'bpk',
       airport_id: null,
-      mini_airport_id: null,
       nama_lengkap: 'Tim Pemeriksa BPK',
       jabatan: 'BPK RI (Akses Tamu Read-Only)'
-    },
-    {
-      username: 'inspektorat',
-      role: 'inspektorat',
-      airport_id: null,
-      mini_airport_id: null,
-      nama_lengkap: 'Inspektorat Daerah',
-      jabatan: 'Inspektorat (Akses Tamu Read-Only)'
     }
   ];
 
@@ -239,7 +151,6 @@ async function main() {
       update: {
         role: u.role,
         airport_id: u.airport_id,
-        mini_airport_id: u.mini_airport_id,
         password_hash,
         nama_lengkap: u.nama_lengkap || null,
         jabatan: u.jabatan || null,
@@ -251,7 +162,6 @@ async function main() {
         password_hash,
         role: u.role,
         airport_id: u.airport_id,
-        mini_airport_id: u.mini_airport_id,
         nama_lengkap: u.nama_lengkap || null,
         jabatan: u.jabatan || null,
         pangkat: u.pangkat || null,
