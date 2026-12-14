@@ -30,8 +30,7 @@ async function main() {
     'tenants',
     'zones',
     'users',
-    'airports',
-    'mini_airports'
+    'airports'
   ];
 
   try {

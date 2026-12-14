@@ -152,3 +152,38 @@ exports.getOfficials = async (req, res, next) => {
     next(error);
   }
 };
+
+exports.changePassword = async (req, res, next) => {
+  try {
+    const schema = joi.object({
+      currentPassword: joi.string().required().messages({
+        'string.empty': 'Password lama wajib diisi',
+        'any.required': 'Password lama wajib diisi'
+      }),
+      newPassword: joi.string().min(6).max(100).required().messages({
+        'string.min': 'Password baru minimal 6 karakter',
+        'string.empty': 'Password baru wajib diisi',
+        'any.required': 'Password baru wajib diisi'
+      }),
+      confirmPassword: joi.string().valid(joi.ref('newPassword')).required().messages({
+        'any.only': 'Konfirmasi password baru tidak cocok',
+        'any.required': 'Konfirmasi password baru wajib diisi'
+      })
+    });
+
+    const { error, value } = schema.validate(req.body);
+    if (error) {
+      const err = new Error(error.details[0].message);
+      err.statusCode = 400;
+      throw err;
+    }
+
+    await authService.changeUserPassword(req.user.id, value.currentPassword, value.newPassword);
+    res.status(200).json({
+      success: true,
+      message: 'Password berhasil diperbarui. Gunakan password baru pada login berikutnya.'
+    });
+  } catch (error) {
+    next(error);
+  }
+};

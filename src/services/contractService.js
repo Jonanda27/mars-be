@@ -528,7 +528,7 @@ exports.createEmergencyContract = async (data, officerUser) => {
   const contractCount = await prisma.contracts.count();
   const contractNumber = `PKS-EMG/${year}/${month}/${String(contractCount + 1).padStart(3, '0')}`;
 
-  const defaultAdminSig = admin_signature || `Dinas Perhubungan Kab. Mimika (${officerUser?.nama_lengkap || officerUser?.username || 'Kepala UPBU'})`;
+  const defaultAdminSig = admin_signature || `Dinas Perhubungan Kab. Mimika (${officerUser?.nama_lengkap || officerUser?.username || 'Admin Bandara'})`;
 
   const contract = await prisma.contracts.create({
     data: {

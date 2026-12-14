@@ -6,7 +6,7 @@ const { getWitDateParts } = require('../utils/domainHelpers');
  * Mengikuti prinsip Information Expert & Atomic Transactions
  */
 
-// 1. Input Stok Buku Karcis Baru (Admin UPBU)
+// 1. Input Stok Buku Karcis Baru (Admin Bandara)
 const createTicketBook = async (user, data) => {
   const airport_id = user.airport_id || data.airport_id;
   if (!airport_id) {
@@ -415,7 +415,7 @@ const getHandoverHistory = async (user, filters = {}) => {
   return handovers;
 };
 
-// 8. Laporan Rekonsiliasi Keuangan & Deteksi Kebocoran (Dishub & UPBU)
+// 8. Laporan Rekonsiliasi Keuangan & Deteksi Kebocoran (Dishub & Bandara)
 const getReconciliationReport = async (user, filters = {}) => {
   const airport_id = user.airport_id || (filters.airport_id ? parseInt(filters.airport_id, 10) : undefined);
 
@@ -511,7 +511,7 @@ const getReconciliationReport = async (user, filters = {}) => {
     };
   }).sort((a, b) => a.total_unmatched - b.total_unmatched);
 
-  // Agregasi per Bandara (Multi-UPBU Komparasi)
+  // Agregasi per Bandara (Multi-Bandara Komparasi)
   const airportMap = {};
   settledHandovers.forEach(h => {
     const apCode = h.airports?.kode_bandara || 'UNKNOWN';

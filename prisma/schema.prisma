@@ -58,18 +58,6 @@ model airports {
   handovers       parking_warden_handovers[]
 }
 
-model mini_airports {
-  id              Int       @id @default(autoincrement())
-  kode_bandara    String    @unique @db.VarChar(50)
-  nama_bandara    String    @db.VarChar(150)
-  lokasi          String?   @db.VarChar(150)
-  deskripsi       String?   @db.Text
-  created_at      DateTime? @default(now()) @db.Timestamp(6)
-  updated_at      DateTime? @default(now()) @db.Timestamp(6)
-
-  users           users[]
-}
-
 model zones {
   id          Int       @id @default(autoincrement())
   airport_id  Int
@@ -156,7 +144,6 @@ model users {
   password_hash     String    @db.VarChar(255)
   role              String    @db.VarChar(50)
   airport_id        Int?
-  mini_airport_id   Int?
   nama_lengkap      String?   @db.VarChar(150)
   nip               String?   @db.VarChar(50)
   jabatan           String?   @db.VarChar(150)
@@ -165,7 +152,6 @@ model users {
   created_at        DateTime? @default(now()) @db.Timestamp(6)
   
   airports          airports?       @relation(fields: [airport_id], references: [id], onDelete: SetNull)
-  mini_airports     mini_airports?  @relation(fields: [mini_airport_id], references: [id], onDelete: SetNull)
   tenants           tenants[]
   logged_operations operational_logs[]
   notifications     notifications[]
@@ -544,4 +530,12 @@ model notifications {
   created_at DateTime? @default(now()) @db.Timestamp(6)
   
   users      users     @relation(fields: [user_id], references: [id], onDelete: Cascade)
+}
+
+model system_settings {
+  key         String    @id @db.VarChar(100)
+  value       String    @db.Text
+  description String?   @db.Text
+  updated_by  Int?
+  updated_at  DateTime? @default(now()) @db.Timestamp(6)
 }

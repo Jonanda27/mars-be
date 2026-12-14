@@ -5,8 +5,6 @@ const { authMiddleware, authorizeExactRoles } = require('../middlewares/authMidd
 
 router.use(authMiddleware);
 
-router.get('/mini', airportController.getAllMiniAirports);
-
 router
   .route('/')
   .get(airportController.getAllAirports)

@@ -61,12 +61,12 @@ exports.createRentalApplication = async (req, res, next) => {
       '/admin/permohonan'
     );
 
-    // 3. Notifikasi ke Admin Bidang Khusus (Hanggar / Apron / Ruangan)
+    // 3. Notifikasi ke Admin Bidang Khusus (Hanggar & Apron / Ruangan)
     const appScope = classifyApplication(newApp);
     if (appScope === 'HANGGAR') {
-      await notifyRole('admin_hanggar', 'Permohonan Sewa Hanggar Baru', `Mitra ${tenantName} mengajukan permohonan sewa hanggar (${newApp.application_number}).`, 'INFO', '/admin/permohonan');
+      await notifyRole('admin_hanggar_apron', 'Permohonan Sewa Hanggar Baru', `Mitra ${tenantName} mengajukan permohonan sewa hanggar (${newApp.application_number}).`, 'INFO', '/admin/permohonan');
     } else if (appScope === 'APRON') {
-      await notifyRole('admin_apron', 'Permohonan Sewa Apron Baru', `Mitra ${tenantName} mengajukan permohonan sewa apron (${newApp.application_number}).`, 'INFO', '/admin/permohonan');
+      await notifyRole('admin_hanggar_apron', 'Permohonan Sewa Apron Baru', `Mitra ${tenantName} mengajukan permohonan sewa apron (${newApp.application_number}).`, 'INFO', '/admin/permohonan');
     } else if (appScope === 'RUANGAN') {
       await notifyRole('admin_ruangan', 'Permohonan Sewa Ruangan Baru', `Mitra ${tenantName} mengajukan permohonan sewa ruangan (${newApp.application_number}).`, 'INFO', '/admin/permohonan');
     }
@@ -290,16 +290,20 @@ exports.getApplicationById = async (req, res, next) => {
           });
         }
 
-        // Scope check untuk admin_hanggar, admin_apron, admin_ruangan
+        // Scope check untuk admin_hanggar_apron, admin_ruangan
         const scope = getAdminScope(req.user);
-        if (scope === 'HANGGAR' || scope === 'APRON' || scope === 'RUANGAN') {
-          const appScope = classifyApplication(app);
-          if (appScope !== scope) {
-            return res.status(403).json({
-              success: false,
-              message: `Anda tidak memiliki hak akses untuk permohonan layanan ${appScope}.`
-            });
-          }
+        const appScope = classifyApplication(app);
+        if (scope === 'HANGGAR_APRON' && appScope !== 'HANGGAR' && appScope !== 'APRON') {
+          return res.status(403).json({
+            success: false,
+            message: `Anda tidak memiliki hak akses untuk permohonan layanan ${appScope}.`
+          });
+        }
+        if (scope === 'RUANGAN' && appScope !== 'RUANGAN') {
+          return res.status(403).json({
+            success: false,
+            message: `Anda tidak memiliki hak akses untuk permohonan layanan ${appScope}.`
+          });
         }
       }
     }
@@ -530,7 +534,7 @@ exports.requestExtension = async (req, res, next) => {
     const tenantId = req.user?.tenant_id || null;
     const updatedApp = await rentalService.requestExtension(id, tenantId, req.body);
 
-    // Notify Admin UPBU
+    // Notify Admin Bandara
     await notifyRole(
       'admin',
       'Pengajuan Perpanjangan Sewa',
@@ -541,7 +545,7 @@ exports.requestExtension = async (req, res, next) => {
 
     res.status(200).json({
       success: true,
-      message: 'Pengajuan perpanjangan sewa berhasil dikirim dan menunggu verifikasi Admin UPBU',
+      message: 'Pengajuan perpanjangan sewa berhasil dikirim dan menunggu verifikasi Admin Bandara',
       data: updatedApp
     });
   } catch (error) {
@@ -618,7 +622,7 @@ exports.reviewExtension = async (req, res, next) => {
         await createNotification(
           tenantUserId,
           'Perpanjangan Sewa Ditolak',
-          `Pengajuan perpanjangan sewa Anda (${updatedApp.application_number}) ditolak oleh Admin UPBU. Catatan: ${req.body.admin_notes || 'Tidak memenuhi ketersediaan kapasitas.'}`,
+          `Pengajuan perpanjangan sewa Anda (${updatedApp.application_number}) ditolak oleh Admin Bandara. Catatan: ${req.body.admin_notes || 'Tidak memenuhi ketersediaan kapasitas.'}`,
           'WARNING',
           `/tenant/jadwal-hanggar`
         );
@@ -630,20 +634,6 @@ exports.reviewExtension = async (req, res, next) => {
       message: `Perpanjangan sewa berhasil ${isApproved ? 'disetujui' : 'ditolak'}`,
       data: updatedApp
     });
-  } catch (error) {
-    next(error);
-  }
-};
-
-exports.getMiniAirportStandAvailability = async (req, res, next) => {
-  try {
-    const { airport_id, date, exclude_id } = req.query;
-    if (!airport_id) {
-      return res.status(400).json({ success: false, message: 'airport_id query parameter is required' });
-    }
-
-    const stands = await rentalService.getMiniAirportStandAvailability(airport_id, date, exclude_id);
-    res.status(200).json({ success: true, data: stands });
   } catch (error) {
     next(error);
   }

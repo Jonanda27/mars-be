@@ -1858,7 +1858,7 @@ exports.reviewExtension = async (applicationId, reviewerUser, payload) => {
         new_asset_type: allocatedAsset.jenis_aset,
         effective_from: originalEndDateStr,
         effective_to: newEndDateStr,
-        reason: admin_notes || 'Relokasi penempatan perpanjangan sewa oleh Admin UPBU'
+        reason: admin_notes || 'Relokasi penempatan perpanjangan sewa oleh Admin Bandara'
       });
     }
 

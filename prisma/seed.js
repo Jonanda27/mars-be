@@ -6,7 +6,6 @@ async function main() {
 
   const scripts = [
     'seed_airports_zones.js',
-    'seed_mini_airports.js',
     'seed_aircraft_tariffs.js',
     'seed_users_tenants.js',
     'seed_assets.js',

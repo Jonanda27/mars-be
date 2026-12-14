@@ -6,7 +6,6 @@ exports.getAllUsers = async (req, res, next) => {
     const users = await prisma.users.findMany({
       include: {
         airports: true,
-        mini_airports: true,
       },
       orderBy: { id: 'asc' },
     });
@@ -21,14 +20,6 @@ exports.getAllUsers = async (req, res, next) => {
           type: 'main',
           label: `[Bandara Utama] ${u.airports.nama_bandara} (${u.airports.kode_bandara})`,
         };
-      } else if (u.mini_airports) {
-        airportInfo = {
-          id: u.mini_airports.id,
-          kode_bandara: u.mini_airports.kode_bandara,
-          nama_bandara: u.mini_airports.nama_bandara,
-          type: 'mini',
-          label: `[Mini Airport] ${u.mini_airports.nama_bandara} (${u.mini_airports.kode_bandara})`,
-        };
       }
 
       return {
@@ -36,7 +27,6 @@ exports.getAllUsers = async (req, res, next) => {
         username: u.username,
         role: u.role,
         airport_id: u.airport_id,
-        mini_airport_id: u.mini_airport_id,
         airport: airportInfo,
         created_at: u.created_at,
       };
@@ -54,38 +44,23 @@ exports.getAllUsers = async (req, res, next) => {
 
 exports.getAirportOptions = async (req, res, next) => {
   try {
-    const [mainAirports, miniAirports] = await Promise.all([
-      prisma.airports.findMany({ orderBy: { nama_bandara: 'asc' } }),
-      prisma.mini_airports.findMany({ orderBy: { nama_bandara: 'asc' } }),
-    ]);
+    const mainAirports = await prisma.airports.findMany({ orderBy: { nama_bandara: 'asc' } });
 
-    const formattedOptions = [
-      ...mainAirports.map((a) => ({
-        id: a.id,
-        kode: a.kode_bandara,
-        nama: a.nama_bandara,
-        lokasi: a.lokasi,
-        type: 'main',
-        value: `main:${a.id}`,
-        label: `[Bandara Utama] ${a.nama_bandara} (${a.kode_bandara})`,
-      })),
-      ...miniAirports.map((m) => ({
-        id: m.id,
-        kode: m.kode_bandara,
-        nama: m.nama_bandara,
-        lokasi: m.lokasi,
-        type: 'mini',
-        value: `mini:${m.id}`,
-        label: `[Mini Airport] ${m.nama_bandara} (${m.kode_bandara})`,
-      })),
-    ];
+    const formattedOptions = mainAirports.map((a) => ({
+      id: a.id,
+      kode: a.kode_bandara,
+      nama: a.nama_bandara,
+      lokasi: a.lokasi,
+      type: 'main',
+      value: `main:${a.id}`,
+      label: `[Bandara Utama] ${a.nama_bandara} (${a.kode_bandara})`,
+    }));
 
     res.status(200).json({
       success: true,
       data: {
         all_options: formattedOptions,
         main_airports: mainAirports,
-        mini_airports: miniAirports,
       },
     });
   } catch (error) {
@@ -95,7 +70,7 @@ exports.getAirportOptions = async (req, res, next) => {
 
 exports.createUser = async (req, res, next) => {
   try {
-    const { username, password, role, airport_type, airport_id, mini_airport_id } = req.body;
+    const { username, password, role, airport_type, airport_id } = req.body;
 
     if (!username || !password || !role) {
       const err = new Error('Username, password, dan role wajib diisi');
@@ -121,12 +96,7 @@ exports.createUser = async (req, res, next) => {
 
     // Parse airport selection
     let assignedAirportId = null;
-    let assignedMiniAirportId = null;
-
-    if (airport_type === 'mini' || mini_airport_id || role === 'admin_mini_airport' || role === 'petugas_mini_airport') {
-      const parsedMini = Number.parseInt(mini_airport_id || airport_id, 10);
-      assignedMiniAirportId = Number.isNaN(parsedMini) ? null : parsedMini;
-    } else if (airport_type === 'main' || airport_id || role === 'admin' || role === 'petugas' || role === 'petugas lapangan') {
+    if (airport_type === 'main' || airport_id || role === 'admin' || role === 'petugas' || role === 'petugas lapangan') {
       const parsedMain = Number.parseInt(airport_id || 1, 10);
       assignedAirportId = Number.isNaN(parsedMain) ? 1 : parsedMain;
     }
@@ -140,11 +110,9 @@ exports.createUser = async (req, res, next) => {
         password_hash,
         role: role.trim().toLowerCase(),
         airport_id: assignedAirportId,
-        mini_airport_id: assignedMiniAirportId,
       },
       include: {
         airports: true,
-        mini_airports: true,
       },
     });
 
@@ -156,7 +124,6 @@ exports.createUser = async (req, res, next) => {
         username: newUser.username,
         role: newUser.role,
         airport_id: newUser.airport_id,
-        mini_airport_id: newUser.mini_airport_id,
         created_at: newUser.created_at,
       },
     });
@@ -172,7 +139,7 @@ exports.updateUser = async (req, res, next) => {
     if (Number.isNaN(userId)) {
       return res.status(400).json({ success: false, message: 'ID pengguna tidak valid' });
     }
-    const { username, password, role, airport_type, airport_id, mini_airport_id } = req.body;
+    const { username, password, role, airport_type, airport_id } = req.body;
 
     const existingUser = await prisma.users.findUnique({
       where: { id: userId },
@@ -213,24 +180,16 @@ exports.updateUser = async (req, res, next) => {
     }
 
     // Airport assignment handling
-    if (airport_type !== undefined || airport_id !== undefined || mini_airport_id !== undefined || role !== undefined) {
+    if (airport_type !== undefined || airport_id !== undefined || role !== undefined) {
       const effectiveRole = (role || existingUser.role || '').toLowerCase();
-      const isMiniRole = effectiveRole === 'admin_mini_airport' || effectiveRole === 'petugas_mini_airport' || effectiveRole === 'petugas lapangan mini airport';
       const isMainRole = effectiveRole === 'admin' || effectiveRole === 'petugas' || effectiveRole === 'petugas lapangan';
 
-      if (airport_type === 'mini' || (isMiniRole && airport_type !== 'none')) {
-        const targetMiniId = mini_airport_id || airport_id;
-        const parsedMini = targetMiniId ? Number.parseInt(targetMiniId, 10) : existingUser.mini_airport_id;
-        updateData.mini_airport_id = Number.isNaN(parsedMini) ? existingUser.mini_airport_id : parsedMini;
-        updateData.airport_id = null;
-      } else if (airport_type === 'main' || (isMainRole && airport_type !== 'none')) {
+      if (airport_type === 'main' || (isMainRole && airport_type !== 'none')) {
         const targetMainId = airport_id || (airport_type === 'main' ? 1 : existingUser.airport_id);
         const parsedMain = targetMainId ? Number.parseInt(targetMainId, 10) : 1;
         updateData.airport_id = Number.isNaN(parsedMain) ? 1 : parsedMain;
-        updateData.mini_airport_id = null;
-      } else if (airport_type === 'none' || (!airport_id && !mini_airport_id && !isMiniRole && !isMainRole)) {
+      } else if (airport_type === 'none' || (!airport_id && !isMainRole)) {
         updateData.airport_id = null;
-        updateData.mini_airport_id = null;
       }
     }
 
@@ -239,7 +198,6 @@ exports.updateUser = async (req, res, next) => {
       data: updateData,
       include: {
         airports: true,
-        mini_airports: true,
       },
     });
 
@@ -251,7 +209,6 @@ exports.updateUser = async (req, res, next) => {
         username: updatedUser.username,
         role: updatedUser.role,
         airport_id: updatedUser.airport_id,
-        mini_airport_id: updatedUser.mini_airport_id,
         created_at: updatedUser.created_at,
       },
     });

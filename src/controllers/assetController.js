@@ -6,7 +6,7 @@ exports.getAssets = async (req, res, next) => {
   try {
     let airportId = null;
     const role = normalizeRole(req.user?.role);
-    if (['admin', 'admin_hanggar', 'admin_apron', 'admin_ruangan'].includes(role)) {
+    if (['admin', 'admin_hanggar_apron', 'admin_ruangan'].includes(role)) {
       airportId = req.user.airport_id || 1;
     }
     const assets = await assetService.fetchAssets(airportId);

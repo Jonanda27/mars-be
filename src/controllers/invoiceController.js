@@ -232,18 +232,6 @@ exports.generateHanggarPeriodicInvoice = async (req, res, next) => {
   }
 };
 
-exports.generateMiniAirportSkrd = async (req, res, next) => {
-  try {
-    const logId = req.params.logId;
-    const issuedBy = req.user?.username ? `Dinas Perhubungan (${req.user.username})` : 'Dinas Perhubungan Papua Tengah';
-    const invoice = await invoiceService.generateMiniAirportSkrd(logId, { issued_by: issuedBy });
-    await notifyNewSkrd(invoice).catch((err) => console.error('notifyNewSkrd error:', err));
-    res.status(201).json({ success: true, data: invoice, message: 'SKRD Mini Airport berhasil diterbitkan' });
-  } catch (error) {
-    next(error);
-  }
-};
-
 exports.generatePenaltyInvoice = async (req, res, next) => {
   try {
     const principalId = req.params.id;

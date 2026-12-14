@@ -11,9 +11,6 @@ router.get('/unbilled-hanggar', protect, authorize(...ROLE_GROUPS.FIELD_REKAP_RE
 router.post('/generate-hanggar-checkout', protect, authorize(...ROLE_GROUPS.BILLING_MANAGERS, ...ROLE_GROUPS.DISHUB_ALL_ACCESS), invoiceController.generateHanggarCheckoutInvoice);
 router.post('/generate-hanggar-periodic', protect, authorize(...ROLE_GROUPS.BILLING_MANAGERS, ...ROLE_GROUPS.DISHUB_ALL_ACCESS), invoiceController.generateHanggarPeriodicInvoice);
 
-// Mini Airport SKRD Routes
-router.post('/generate-mini-airport-skrd/:logId', protect, authorize(...ROLE_GROUPS.BILLING_MANAGERS, ...ROLE_GROUPS.DISHUB_ALL_ACCESS), invoiceController.generateMiniAirportSkrd);
-
 // Public Routes for Landing Page & Emergency Payment
 router.get('/public/check', invoiceController.checkPublicInvoice);
 router.get('/emergency-payment/:token', invoiceController.getEmergencyInvoiceByToken);

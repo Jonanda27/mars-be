@@ -49,10 +49,8 @@ const resolveRoles = (roleOrRoles) => {
     } else if (lower === 'all_admin' || lower === 'all_admins') {
       targetRoles.add('admin');
       targetRoles.add('superadmin');
-      targetRoles.add('admin_hanggar');
-      targetRoles.add('admin_apron');
+      targetRoles.add('admin_hanggar_apron');
       targetRoles.add('admin_ruangan');
-      targetRoles.add('admin_mini_airport');
     } else if (lower === 'dinas') {
       targetRoles.add('dinas');
       targetRoles.add('kepala_bidang');
@@ -60,7 +58,6 @@ const resolveRoles = (roleOrRoles) => {
     } else if (lower === 'bendahara' || lower === 'bendahara_penerima' || lower === 'bendahara penerima') {
       targetRoles.add('bendahara_penerima');
       targetRoles.add('bendahara');
-      targetRoles.add('pembantu_bendahara');
     } else {
       targetRoles.add(lower);
     }

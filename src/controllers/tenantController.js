@@ -22,7 +22,7 @@ const checkTenantAccess = (targetTenantId, user, res, allowStaffRoles) => {
     return true;
   }
   const normalizedAllowed = allowStaffRoles.map(r => (normalizeRole ? normalizeRole(r) : r.toLowerCase().trim()));
-  const staffAllowed = normalizedAllowed.some(r => userRole === r || (r === 'admin' && ['admin_hanggar', 'admin_apron', 'admin_ruangan'].includes(userRole)));
+  const staffAllowed = normalizedAllowed.some(r => userRole === r || (r === 'admin' && ['admin_hanggar_apron', 'admin_ruangan'].includes(userRole)));
   if (!staffAllowed) {
     res.status(403).json({ success: false, message: `Role Anda (${user?.role}) tidak memiliki izin untuk mengakses resource ini` });
     return false;
