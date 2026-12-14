@@ -221,25 +221,9 @@ exports.getAllApplications = async (req, res, next) => {
   try {
     const userRole = (req.user?.role || '').toLowerCase();
     const isGlobal = ROLE_GROUPS.DISHUB_ALL_ACCESS.includes(userRole);
-    const isAdminMini = userRole === 'admin_mini_airport';
+    const airportId = isGlobal ? null : (req.user?.airport_id || 1);
 
-    let airportId = null;
-    let miniAirportId = null;
-
-    if (isGlobal) {
-      airportId = null;
-      miniAirportId = null;
-    } else if (isAdminMini) {
-      // Role admin_mini_airport: Khusus permohonan Mini Airport
-      airportId = null;
-      miniAirportId = req.user?.mini_airport_id || 'ALL_MINI';
-    } else {
-      // Role admin: Khusus permohonan Bandara Mozes Kilangin (Sewa Hanggar, Apron, Ruangan)
-      airportId = req.user?.airport_id || 1;
-      miniAirportId = null;
-    }
-
-    const apps = await rentalService.getAllApplications(airportId, miniAirportId);
+    const apps = await rentalService.getAllApplications(airportId, null);
     const scopedApps = filterApplicationsByScope(apps, req.user);
     res.status(200).json({ success: true, data: scopedApps });
   } catch (error) {
@@ -267,33 +251,18 @@ exports.getApplicationById = async (req, res, next) => {
 
     const isGlobal = ROLE_GROUPS.DISHUB_ALL_ACCESS.includes(userRole);
     if (!isGlobal) {
-      let spec = app.specific_needs;
-      if (typeof spec === 'string') {
-        try { spec = JSON.parse(spec); } catch (e) { spec = {}; }
+      const userAirportId = req.user?.airport_id || 1;
+      if (app.assets?.airport_id && Number(app.assets.airport_id) !== Number(userAirportId)) {
+        return res.status(403).json({
+          success: false,
+          message: 'Anda tidak memiliki hak akses untuk permohonan di luar bandara Anda.'
+        });
       }
-      const isMini = (app.application_type || '').toLowerCase().includes('mini');
-      const targetMiniId = spec?.mini_airport_id || spec?.airport_id;
 
-      if (userRole === 'admin_mini_airport' || req.user?.mini_airport_id) {
-        if (!isMini || (req.user?.mini_airport_id && Number(targetMiniId) !== Number(req.user.mini_airport_id))) {
-          return res.status(403).json({
-            success: false,
-            message: 'Anda tidak memiliki hak akses untuk permohonan di luar wilayah Mini Airport Anda.'
-          });
-        }
-      } else {
-        const userAirportId = req.user?.airport_id || 1;
-        if (isMini || (app.assets?.airport_id && Number(app.assets.airport_id) !== Number(userAirportId))) {
-          return res.status(403).json({
-            success: false,
-            message: 'Anda tidak memiliki hak akses untuk permohonan di luar bandara Anda.'
-          });
-        }
-
-        // Scope check untuk admin_hanggar_apron, admin_ruangan
-        const scope = getAdminScope(req.user);
-        const appScope = classifyApplication(app);
-        if (scope === 'HANGGAR_APRON' && appScope !== 'HANGGAR' && appScope !== 'APRON') {
+      // Scope check untuk admin_hanggar_apron, admin_ruangan
+      const scope = getAdminScope(req.user);
+      const appScope = classifyApplication(app);
+      if (scope === 'HANGGAR_APRON' && appScope !== 'HANGGAR' && appScope !== 'APRON') {
           return res.status(403).json({
             success: false,
             message: `Anda tidak memiliki hak akses untuk permohonan layanan ${appScope}.`
@@ -305,7 +274,6 @@ exports.getApplicationById = async (req, res, next) => {
             message: `Anda tidak memiliki hak akses untuk permohonan layanan ${appScope}.`
           });
         }
-      }
     }
 
     res.status(200).json({ success: true, data: app });
@@ -328,53 +296,29 @@ exports.updateApplicationStatus = async (req, res, next) => {
     if (typeof spec === 'string') {
       try { spec = JSON.parse(spec); } catch (e) { spec = {}; }
     }
-    const isMini = (existingApp.application_type || '').toLowerCase().includes('mini');
-    const targetMiniId = spec?.mini_airport_id || spec?.airport_id;
-
     const userRole = (req.user?.role || '').toLowerCase();
     const isGlobal = ROLE_GROUPS.DISHUB_ALL_ACCESS.includes(userRole);
     if (!isGlobal) {
-      if (req.user?.mini_airport_id) {
-        if (!isMini || Number(targetMiniId) !== Number(req.user.mini_airport_id)) {
-          return res.status(403).json({
-            success: false,
-            message: 'Anda hanya berhak memvalidasi permohonan yang ditujukan ke Mini Airport wilayah Anda.'
-          });
-        }
-      } else {
-        const userAirportId = req.user?.airport_id || 1;
-        if (isMini || (existingApp.assets?.airport_id && Number(existingApp.assets.airport_id) !== Number(userAirportId))) {
-          return res.status(403).json({
-            success: false,
-            message: 'Anda tidak memiliki hak akses untuk memvalidasi permohonan di luar bandara Anda.'
-          });
-        }
-
-        const scope = getAdminScope(req.user);
-        if (scope === 'HANGGAR' || scope === 'APRON' || scope === 'RUANGAN') {
-          const appScope = classifyApplication(existingApp);
-          if (appScope !== scope) {
-            return res.status(403).json({
-              success: false,
-              message: `Anda tidak memiliki hak akses untuk memvalidasi permohonan layanan ${appScope}.`
-            });
-          }
-        }
-      }
-    }
-
-    // Validasi apakah stand yang dipilih kosong pada tanggal landing
-    if (isMini && status === 'Aktif' && allocated_stand && targetMiniId) {
-      const standAvailability = await rentalService.getMiniAirportStandAvailability(
-        targetMiniId,
-        spec?.landing_date,
-        id
-      );
-      const targetStand = standAvailability.find(s => s.stand === allocated_stand);
-      if (targetStand && targetStand.is_occupied) {
-        return res.status(400).json({
+      const userAirportId = req.user?.airport_id || 1;
+      if (existingApp.assets?.airport_id && Number(existingApp.assets.airport_id) !== Number(userAirportId)) {
+        return res.status(403).json({
           success: false,
-          message: `Stand ${allocated_stand} sedang terisi (${targetStand.occupied_by ? `oleh ${targetStand.occupied_by}` : targetStand.status}). Silakan pilih stand lain yang masih kosong.`
+          message: 'Anda tidak memiliki hak akses untuk memvalidasi permohonan di luar bandara Anda.'
+        });
+      }
+
+      const scope = getAdminScope(req.user);
+      const appScope = classifyApplication(existingApp);
+      if (scope === 'HANGGAR_APRON' && appScope !== 'HANGGAR' && appScope !== 'APRON') {
+        return res.status(403).json({
+          success: false,
+          message: `Anda tidak memiliki hak akses untuk memvalidasi permohonan layanan ${appScope}.`
+        });
+      }
+      if (scope === 'RUANGAN' && appScope !== 'RUANGAN') {
+        return res.status(403).json({
+          success: false,
+          message: `Anda tidak memiliki hak akses untuk memvalidasi permohonan layanan ${appScope}.`
         });
       }
     }

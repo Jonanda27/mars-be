@@ -40,9 +40,6 @@ function getAdminScope(user) {
   ].includes(r)) {
     return ADMIN_SCOPES.GLOBAL;
   }
-  if (r === 'admin_mini_airport' || r === 'adminminiairport' || (typeof user === 'object' && user?.mini_airport_id)) {
-    return ADMIN_SCOPES.MINI;
-  }
   if ([
     'admin_hanggar_apron', 'adminhanggarapron', 'admin hanggar apron',
     'admin_hanggar', 'adminhanggar', 'adminhangar',
