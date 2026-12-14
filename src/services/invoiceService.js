@@ -6,6 +6,15 @@ const { filterInvoicesByScope } = require('../utils/adminScope');
 const { getNextSequenceValue, padSeq } = require('../utils/sequenceGenerator');
 const { getWitDateParts, OFFICIAL_BANK_ACCOUNT } = require('../utils/domainHelpers');
 
+const safeJsonParse = (raw, fallback = []) => {
+  if (typeof raw !== 'string') return raw ?? fallback;
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return fallback;
+  }
+};
+
 const generateNextInvoiceNumber = async (prefix, date = new Date(), txClient = null) => {
   const year = date.getFullYear();
   const month = String(date.getMonth() + 1).padStart(2, '0');
@@ -1400,15 +1409,6 @@ exports.reissueCorrectedInvoice = async (invoiceId, dinasUserId, payload = {}) =
 };
 
 
-const safeJsonParse = (raw, fallback = []) => {
-  if (typeof raw !== 'string') return raw ?? fallback;
-  try {
-    return JSON.parse(raw);
-  } catch {
-    return fallback;
-  }
-};
-
 const extractDetailItem = (rawDetails) => {
   const parsed = safeJsonParse(rawDetails, []);
   return Array.isArray(parsed) ? (parsed[0] || {}) : (parsed || {});
@@ -1538,10 +1538,9 @@ exports.uploadEmergencyPaymentReceipt = async (token, file, body = {}) => {
     await tx.invoice_payments.create({
       data: {
         invoice_id: existingInvoice.id,
-        tenant_id: existingInvoice.tenant_id,
         amount: remainingAmount,
         payment_method: payment_method || 'Transfer Bank',
-        receipt_url: receiptUrl,
+        payment_receipt: receiptUrl,
         notes: notes || `Pembayaran Darurat via ${sender_bank || '-'} (${sender_name || '-'})`,
         status: 'Pending'
       }
@@ -1565,114 +1564,6 @@ exports.uploadEmergencyPaymentReceipt = async (token, file, body = {}) => {
         tenants: { select: { nama_perusahaan: true } }
       }
     });
-  });
-};
-
-exports.generateMiniAirportSkrd = async (logId, options = {}) => {
-  const parsedLogId = Number.parseInt(logId, 10);
-  const log = await prisma.operational_logs.findUnique({
-    where: { id: parsedLogId },
-    include: {
-      tenants: true,
-      contracts: true,
-      rental_applications: true
-    }
-  });
-
-  if (!log) throw new Error('Log pendaratan Mini Airport tidak ditemukan');
-  if (log.billing_status === 'Billed') throw new Error('Log pendaratan ini sudah diterbitkan SKRD');
-
-  let parsedNotes = {};
-  if (typeof log.notes === 'string') {
-    try { parsedNotes = JSON.parse(log.notes); } catch (e) { parsedNotes = {}; }
-  }
-
-  // Hitung komponen tax terbaru dari master_taxes
-  const { calculateMiniAirportTaxes } = require('./miniAirportBillingService');
-  const taxCalc = await calculateMiniAirportTaxes({
-    aircraft_type_id: parsedNotes.aircraft_type_id || null,
-    aircraft_type_name: parsedNotes.aircraft_type || '',
-    passengers_count: parsedNotes.passengers_count || 1,
-    is_overnight: log.is_overnight,
-    overnight_nights: parsedNotes.overnight_nights || (log.is_overnight ? 1 : 0)
-  });
-
-  const today = new Date();
-  const year = today.getFullYear();
-  const month = String(today.getMonth() + 1).padStart(2, '0');
-
-  // Jatuh tempo standar 30 hari kalender
-  const dueDate = new Date();
-  dueDate.setDate(dueDate.getDate() + 30);
-
-  // Hubungkan ke kontrak payung aktif milik tenant jika belum ada
-  let contractId = log.contract_id || log.rental_applications?.contract_id;
-  if (!contractId) {
-    const activeMiniPayung = await prisma.contracts.findFirst({
-      where: {
-        tenant_id: log.tenant_id,
-        contract_type: 'PKS Payung Mini Airport',
-        status: { in: ['Aktif', 'Active'] }
-      },
-      orderBy: { id: 'desc' }
-    });
-    if (activeMiniPayung) {
-      contractId = activeMiniPayung.id;
-    } else {
-      const activePayung = await prisma.contracts.findFirst({
-        where: {
-          tenant_id: log.tenant_id,
-          contract_type: { in: ['Payung', 'PKS Payung Mozes Kilangin'] },
-          status: { in: ['Aktif', 'Active'] }
-        },
-        orderBy: { id: 'desc' }
-      });
-      if (activePayung) contractId = activePayung.id;
-    }
-  }
-
-  const invoiceDetails = {
-    service_type: 'Mini Airport',
-    log_id: log.id,
-    application_id: log.application_id,
-    application_number: log.rental_applications?.application_number || parsedNotes.application_number || '-',
-    airport_name: parsedNotes.airport_name || 'Mini Airport Perintis',
-    airport_code: parsedNotes.airport_code || '-',
-    airport_location: parsedNotes.airport_location || 'Papua Tengah',
-    registration_number: log.registration_number,
-    aircraft_type: parsedNotes.aircraft_type || 'Pesawat Perintis',
-    allocated_stand: parsedNotes.allocated_stand || log.parking_location || 'STAND 01',
-    entry_time: log.entry_time,
-    exit_time: log.exit_time || today,
-    passengers_count: parsedNotes.passengers_count || 1,
-    is_overnight: log.is_overnight,
-    overnight_nights: parsedNotes.overnight_nights || (log.is_overnight ? 1 : 0),
-    taxes: taxCalc.taxes,
-    total_amount: taxCalc.totalAmount,
-    issued_by: options.issued_by || 'Dinas Perhubungan Papua Tengah'
-  };
-
-  return await createInvoiceAndClaimLogs({
-    logIds: [log.id],
-    numberPrefix: 'SKRD-MAP',
-    numberDate: today,
-    invoiceData: {
-      contract_id: contractId,
-      tenant_id: log.tenant_id,
-      invoice_type: 'Mini Airport',
-      amount: taxCalc.totalAmount,
-      due_date: dueDate,
-      status: 'Unpaid',
-      details: invoiceDetails
-    },
-    include: {
-      tenants: true,
-      contracts: true
-    },
-    extraLogData: {
-      amount: taxCalc.totalAmount,
-      exit_time: log.exit_time || today
-    }
   });
 };
 

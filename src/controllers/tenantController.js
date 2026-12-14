@@ -32,7 +32,7 @@ const checkTenantAccess = (targetTenantId, user, res, allowStaffRoles) => {
 
 exports.getTenant = async (req, res, next) => {
   try {
-    if (!checkTenantAccess(req.params.id, req.user, res, [...ROLE_GROUPS.FINANCIAL_REPORT_READ, 'petugas', 'petugas_mini_airport', 'pengawas_rekap'])) return;
+    if (!checkTenantAccess(req.params.id, req.user, res, [...ROLE_GROUPS.FINANCIAL_REPORT_READ, 'petugas', 'pengawas_rekap'])) return;
     const tenant = await tenantService.fetchTenantById(req.params.id);
     res.status(200).json({ success: true, data: tenant });
   } catch (error) {
@@ -98,7 +98,7 @@ exports.verifyTenant = async (req, res, next) => {
 exports.updateProfile = async (req, res, next) => {
   try {
     const { id } = req.params;
-    if (!checkTenantAccess(id, req.user, res, ['admin', 'admin_mini_airport', 'superadmin', 'dinas'])) return;
+    if (!checkTenantAccess(id, req.user, res, ['admin', 'superadmin', 'dinas'])) return;
     const { nib, npwp, alamat, pic, nomor_telepon, email } = req.body;
     
     const updatedTenant = await tenantService.updateProfile(id, { nib, npwp, alamat, pic, nomor_telepon, email });
@@ -116,7 +116,7 @@ exports.updateProfile = async (req, res, next) => {
 exports.uploadLegalitas = async (req, res, next) => {
   try {
     const { id } = req.params;
-    if (!checkTenantAccess(id, req.user, res, ['admin', 'admin_mini_airport', 'superadmin', 'dinas'])) return;
+    if (!checkTenantAccess(id, req.user, res, ['admin', 'superadmin', 'dinas'])) return;
     const { documentType } = req.body; // e.g., 'nib', 'npwp', 'akta', 'aoc'
     
     if (!documentType || !req.file) {

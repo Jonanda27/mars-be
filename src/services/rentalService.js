@@ -263,9 +263,6 @@ exports.verifyLetter = async (id, status) => {
     });
   }
 
-  const isMini = Boolean(
-    app.application_type?.toLowerCase().includes('mini')
-  );
   const isHanggar = Boolean(
     app.application_type?.toLowerCase().includes('hanggar') ||
     app.assets?.kategori?.toLowerCase().includes('hanggar')
@@ -275,67 +272,7 @@ exports.verifyLetter = async (id, status) => {
     app.assets?.kategori?.toLowerCase().includes('apron')
   );
 
-  // ALUR A: MINI AIRPORT (PKS Payung per Mini Airport Tujuan dengan Lampiran Master Tax)
-  if (isMini) {
-    let spec = app.specific_needs || {};
-    if (typeof spec === 'string') {
-      try { spec = JSON.parse(spec); } catch (e) { spec = {}; }
-    }
-    const targetAirportId = spec.airport_id ? Number(spec.airport_id) : null;
-    const targetAirportCode = spec.airport_code || '';
-
-    let airportInfo = null;
-    if (targetAirportId) {
-      airportInfo = await prisma.mini_airports.findUnique({ where: { id: targetAirportId } });
-    } else if (targetAirportCode) {
-      airportInfo = await prisma.mini_airports.findFirst({ where: { kode_bandara: targetAirportCode } });
-    }
-
-    const today = new Date();
-    const activeMiniContracts = await prisma.contracts.findMany({
-      where: {
-        tenant_id: app.tenant_id,
-        contract_type: 'PKS Payung Mini Airport',
-        status: { in: ['Aktif', 'Active', 'Signed'] },
-        end_date: { gte: today }
-      },
-      orderBy: { created_at: 'desc' }
-    });
-
-    const activePayungForThisAirport = activeMiniContracts.find(c => {
-      const f = (c.fasilitas && typeof c.fasilitas === 'object') ? c.fasilitas : {};
-      const fId = f.mini_airport_id ? Number(f.mini_airport_id) : null;
-      const fCode = (f.airport_code || '').toUpperCase();
-      return (targetAirportId && fId === targetAirportId) || 
-             (targetAirportCode && fCode === targetAirportCode.toUpperCase()) ||
-             (targetAirportCode && c.contract_number.includes(`/${targetAirportCode.toUpperCase()}/`));
-    });
-
-    if (activePayungForThisAirport) {
-      // Tenant SUDAH memiliki PKS Payung aktif untuk bandara ini: tautkan & langsung 'Surat Disetujui'
-      return await prisma.rental_applications.update({
-        where: { id: appId },
-        data: {
-          status: 'Surat Disetujui',
-          contract_id: activePayungForThisAirport.id
-        },
-        include: { tenants: true, contracts: contractInclude }
-      });
-    }
-
-    // Tenant BELUM memiliki PKS Payung aktif untuk bandara ini: buatkan Draf PKS Payung baru
-    const newPayung = await createMiniAirportPayungContractForApplication(app, airportInfo || spec);
-    return await prisma.rental_applications.update({
-      where: { id: appId },
-      data: {
-        status: 'Menunggu TTD Kontrak Payung',
-        contract_id: newPayung.id
-      },
-      include: { tenants: true, contracts: contractInclude }
-    });
-  }
-
-  // ALUR B: MOZES KILANGIN (Hanggar / Apron)
+  // ALUR MOZES KILANGIN (Hanggar / Apron)
   if (isHanggar || isApron) {
     const activePayungMozes = await prisma.contracts.findFirst({
       where: {
