@@ -455,6 +455,7 @@ exports.updateLogExit = async (id, data) => {
   }
 
   const actualExitTime = new Date(exit_time || new Date());
+  const entryWit = getWitDateParts(log.entry_time);
   const exitWit = getWitDateParts(actualExitTime);
 
   // Setiap pesawat yang sudah check-in dan check-out (berapa menit pun durasinya) tetap dihitung minimal 1 malam
