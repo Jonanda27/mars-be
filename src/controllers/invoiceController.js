@@ -4,6 +4,13 @@ const prisma = require('../config/db');
 const { createNotification, notifyRole, getTenantUserId } = require('./notificationController');
 const { filterInvoicesByScope } = require('../utils/adminScope');
 
+const resolveTenantId = async (user) => {
+  if (user?.tenant_id) return Number.parseInt(user.tenant_id, 10);
+  if (!user?.id) return null;
+  const tenant = await tenantService.getTenantByUserId(user.id);
+  return tenant?.id ? Number(tenant.id) : null;
+};
+
 const checkInvoiceAccess = async (id, user, res) => {
   const invoice = await invoiceService.getInvoiceById(id);
   if (!invoice) {
@@ -12,7 +19,8 @@ const checkInvoiceAccess = async (id, user, res) => {
   }
   const userRole = (user?.role || '').toLowerCase();
   if (userRole === 'tenant') {
-    if (Number(invoice.tenant_id) !== Number(user?.tenant_id)) {
+    const tenantId = await resolveTenantId(user);
+    if (!tenantId || Number(invoice.tenant_id) !== Number(tenantId)) {
       res.status(403).json({ success: false, message: 'Akses ditolak: Tagihan ini bukan milik akun Anda.' });
       return null;
     }
@@ -24,6 +32,17 @@ const checkInvoiceAccess = async (id, user, res) => {
     return null;
   }
   return invoice;
+};
+
+exports.ensureInvoiceUploadAuthorized = async (req, res, next) => {
+  try {
+    const invoice = await checkInvoiceAccess(req.params.id, req.user, res);
+    if (!invoice) return;
+    req.authorizedInvoice = invoice;
+    next();
+  } catch (error) {
+    next(error);
+  }
 };
 
 const notifyNewSkrd = async (invoice) => {

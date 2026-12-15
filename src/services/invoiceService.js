@@ -332,10 +332,16 @@ exports.generateInvoice = async (contractId, isPeriodic = false) => {
   const month = String(today.getMonth() + 1).padStart(2, '0');
 
   // Khusus Sewa Ruangan: Penetapan SKRD ditetapkan diawal untuk keseluruhan periode (tanggal mulai s.d. tanggal berakhirnya)
-  const isRuangan = Boolean(
-    (contract.assets?.jenis_aset || '').toLowerCase().includes('ruang') ||
-    (contract.assets?.kategori || '').toLowerCase().includes('ruang') ||
-    contract.contract_type !== 'Payung' ||
+  const contractTypeLower = (contract.contract_type || '').toLowerCase();
+  const assetKindLower = (contract.assets?.jenis_aset || '').toLowerCase();
+  const assetCatLower = (contract.assets?.kategori || '').toLowerCase();
+  const isPayung = contractTypeLower.includes('payung');
+  const isEmergency = contractTypeLower.includes('darurat');
+  const isAviationAsset = assetKindLower.includes('hanggar') || assetKindLower.includes('apron');
+  const isRuangan = !isPayung && !isEmergency && !isAviationAsset && Boolean(
+    assetKindLower.includes('ruang') ||
+    assetCatLower.includes('ruang') ||
+    contractTypeLower.includes('ruang') ||
     contract.periode_pembayaran === 'Sekaligus di Awal'
   );
 
@@ -361,7 +367,7 @@ exports.uploadReceipt = async (id, filename, method, amount = null, notes = null
   }
 
   const invStatus = (invoice.status || '').toLowerCase();
-  if (['paid', 'lunas', 'cancelled', 'dibatalkan'].includes(invStatus)) {
+  if (['paid', 'lunas', 'cancelled', 'dibatalkan', 'pending verification'].includes(invStatus)) {
     const err = new Error(`Bukti pembayaran tidak dapat diunggah untuk tagihan berstatus ${invoice.status}`);
     err.statusCode = 400;
     throw err;
@@ -396,13 +402,22 @@ exports.uploadReceipt = async (id, filename, method, amount = null, notes = null
   // Prioritas 1: Nominal manual jika dikirim
   // Prioritas 2: Nominal hasil deteksi AI
   // Prioritas 3: Sisa tagihan (remainingDue)
-  const detectedAmount = ocrData?.amount_detected && Number(ocrData.amount_detected) > 0
+  const detectedAmount = ocrData?.amount_detected && Number(ocrData.amount_detected) > 0 && Number(ocrData.amount_detected) <= remainingDue
     ? Number(ocrData.amount_detected)
     : null;
 
-  const paymentAmount = amount && Number(amount) > 0
-    ? Number(amount)
-    : (detectedAmount || remainingDue);
+  let paymentAmount = remainingDue;
+  if (amount !== null && amount !== undefined && amount !== '') {
+    const parsed = Number(amount);
+    if (!Number.isFinite(parsed) || parsed <= 0 || parsed > remainingDue) {
+      const err = new Error(`Nominal setoran tidak valid atau melebihi sisa kewajiban (${remainingDue}).`);
+      err.statusCode = 400;
+      throw err;
+    }
+    paymentAmount = parsed;
+  } else if (detectedAmount) {
+    paymentAmount = detectedAmount;
+  }
 
   // Catat pembayaran baru di tabel invoice_payments lengkap dengan data AI Vision
   await prisma.invoice_payments.create({
@@ -607,20 +622,37 @@ exports.verifyPayment = async (id, payload = {}, verifierId = null) => {
           include: { rental_applications: true }
         });
 
-        const terminalContractStatuses = ['Expired', 'Terminated', 'Dibatalkan', 'Rejected', 'Ditolak', 'Selesai'];
-        if (existingContract && !terminalContractStatuses.includes(existingContract.status)) {
-          const updatedContract = await tx.contracts.update({
-            where: { id: invoice.contract_id },
-            data: { status: 'Aktif' },
-            include: { rental_applications: true }
-          });
+        const terminalContractStatuses = ['Expired', 'Expiring', 'Terminated', 'Dibatalkan', 'Rejected', 'Ditolak', 'Selesai'];
+        const shouldActivateContract = existingContract &&
+          !terminalContractStatuses.includes(existingContract.status) &&
+          ['Menunggu Pembayaran', 'Waiting Payment'].includes(existingContract.status);
+
+        if (existingContract) {
+          let updatedContract = existingContract;
+          if (shouldActivateContract) {
+            updatedContract = await tx.contracts.update({
+              where: { id: invoice.contract_id },
+              data: { status: 'Aktif' },
+              include: { rental_applications: true }
+            });
+          }
 
           const linkedApps = Array.isArray(updatedContract.rental_applications)
             ? updatedContract.rental_applications
             : [];
 
-          // Link aircrafts to the asset across all linked applications
-          const aircraftIds = linkedApps
+          const isPayung = (updatedContract.contract_type || '').toLowerCase().includes('payung');
+          const invoiceDetailsObj = typeof invoice.details === 'string'
+            ? (() => { try { return JSON.parse(invoice.details); } catch { return {}; } })()
+            : (invoice.details || {});
+          const targetAppId = invoiceDetailsObj?.application_id ? Number.parseInt(invoiceDetailsObj.application_id, 10) : null;
+
+          // Link aircrafts to the asset only for target application (or non-Payung contracts)
+          const relevantApps = targetAppId
+            ? linkedApps.filter((a) => a.id === targetAppId)
+            : (isPayung ? [] : linkedApps);
+
+          const aircraftIds = relevantApps
             .flatMap((app) => (Array.isArray(app.specific_needs?.aircraft_ids) ? app.specific_needs.aircraft_ids : []))
             .map((aid) => Number.parseInt(aid, 10))
             .filter(Number.isFinite);
@@ -638,16 +670,9 @@ exports.verifyPayment = async (id, payload = {}, verifierId = null) => {
             });
           }
 
-          // Sinkronisasi status rental_applications yang masih menunggu pembayaran/aktivasi menjadi 'Aktif'
-          const activatableAppStatuses = [
-            'Menunggu Pembayaran',
-            'Surat Disetujui',
-            'Draft Kontrak',
-            'Menunggu TTD Tenant',
-            'Menunggu TTD Kontrak Payung',
-            'Signed'
-          ];
-          const appIdsToActivate = linkedApps
+          // Sinkronisasi hanya aplikasi yang memang menunggu pembayaran/aktivasi akhir (bukan app lain di Kontrak Payung)
+          const activatableAppStatuses = ['Menunggu Pembayaran', 'Disetujui', 'Signed'];
+          const appIdsToActivate = relevantApps
             .filter((app) => activatableAppStatuses.includes(app.status))
             .map((app) => app.id);
 
@@ -1310,6 +1335,12 @@ exports.reissueCorrectedInvoice = async (invoiceId, dinasUserId, payload = {}) =
     throw new Error('SKRD yang sudah Lunas tidak dapat dikoreksi/dibatalkan.');
   }
 
+  if (oldInvoice.status === 'Partially Paid' || oldInvoice.status === 'Pending Verification' || Number(oldInvoice.paid_amount || 0) > 0) {
+    const err = new Error(`SKRD berstatus "${oldInvoice.status}" yang sudah memiliki riwayat pembayaran/verifikasi tidak dapat diterbitkan ulang.`);
+    err.statusCode = 400;
+    throw err;
+  }
+
   if (oldInvoice.status === 'Cancelled') {
     throw new Error('SKRD yang sudah dibatalkan tidak dapat diterbitkan ulang.');
   }
@@ -1325,7 +1356,9 @@ exports.reissueCorrectedInvoice = async (invoiceId, dinasUserId, payload = {}) =
     }
     newAmount = parsedNewAmount;
   }
-  const newDueDate = payload.new_due_date ? new Date(payload.new_due_date) : new Date(oldInvoice.due_date);
+  const newDueDate = payload.new_due_date
+    ? new Date(payload.new_due_date)
+    : (oldInvoice.due_date ? new Date(oldInvoice.due_date) : new Date(Date.now() + 14 * 86400000));
 
   const existingDetails = normalizeInvoiceDetailsObject(oldInvoice.details);
   const updatedOldDetails = {

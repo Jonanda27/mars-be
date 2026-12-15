@@ -182,6 +182,14 @@ exports.fetchAircraftById = async (id) => {
 };
 
 const createCustomAircraftType = async (customTypeName, customTypeArea, wingspanM = null, mtowKg = null) => {
+  const normalizedName = String(customTypeName || '').trim();
+  const existingType = await prisma.aircraft_types.findFirst({
+    where: { jenis_pesawat: { equals: normalizedName, mode: 'insensitive' } }
+  });
+  if (existingType) {
+    return existingType.id;
+  }
+
   const parsedWingspan = wingspanM !== undefined && wingspanM !== null && wingspanM !== ''
     ? Number.parseFloat(wingspanM)
     : null;
@@ -196,7 +204,7 @@ const createCustomAircraftType = async (customTypeName, customTypeArea, wingspan
   }
   const newType = await prisma.aircraft_types.create({
     data: {
-      jenis_pesawat: customTypeName,
+      jenis_pesawat: normalizedName,
       luas_efektif_m2: Number.isFinite(parsedArea) ? parsedArea : 0,
       ...(Number.isFinite(parsedWingspan) ? { wingspan_m: parsedWingspan } : {}),
       ...(Number.isInteger(parsedMtow) ? { mtow_kg: parsedMtow } : {})
@@ -234,12 +242,17 @@ exports.addAircraft = async (data) => {
       tenant_id: tenant_id ? parseInt(tenant_id) : null,
       capacity: capacity ? parseInt(capacity) : null,
       foto: foto || null
+    },
+    include: {
+      aircraft_types: true,
+      assets: true
     }
   });
 };
 
 exports.updateAircraft = async (id, tenantId, data) => {
-  const aircraft = await prisma.aircrafts.findUnique({ where: { id: parseInt(id) } });
+  const aircraftId = parseInt(id);
+  const aircraft = await prisma.aircrafts.findUnique({ where: { id: aircraftId } });
   
   if (!aircraft) {
     const err = new Error('Pesawat tidak ditemukan');
@@ -253,12 +266,18 @@ exports.updateAircraft = async (id, tenantId, data) => {
     throw err;
   }
 
-  const { registration_number, aircraft_type_id, custom_type_name, custom_type_area, mtow, capacity, foto } = data;
+  if (aircraft.asset_id) {
+    const err = new Error('Pesawat sedang ditempatkan pada aset aktif dan tidak dapat diubah');
+    err.statusCode = 400;
+    throw err;
+  }
+
+  const { registration_number, aircraft_type_id, custom_type_name, custom_type_area, wingspan_m, mtow, capacity, foto } = data;
   
   let final_aircraft_type_id = aircraft_type_id ? parseInt(aircraft_type_id) : undefined;
   
   if (custom_type_name) {
-    final_aircraft_type_id = await createCustomAircraftType(custom_type_name, custom_type_area);
+    final_aircraft_type_id = await createCustomAircraftType(custom_type_name, custom_type_area, wingspan_m, mtow);
   }
   
   const updateData = {};
@@ -269,13 +288,18 @@ exports.updateAircraft = async (id, tenantId, data) => {
   if (foto !== undefined) updateData.foto = foto || null;
 
   return await prisma.aircrafts.update({
-    where: { id: parseInt(id) },
-    data: updateData
+    where: { id: aircraftId },
+    data: updateData,
+    include: {
+      aircraft_types: true,
+      assets: true
+    }
   });
 };
 
 exports.deleteAircraft = async (id, tenantId) => {
-  const aircraft = await prisma.aircrafts.findUnique({ where: { id: parseInt(id) } });
+  const aircraftId = parseInt(id);
+  const aircraft = await prisma.aircrafts.findUnique({ where: { id: aircraftId } });
   
   if (!aircraft) {
     const err = new Error('Pesawat tidak ditemukan');
@@ -289,7 +313,37 @@ exports.deleteAircraft = async (id, tenantId) => {
     throw err;
   }
 
+  if (aircraft.asset_id) {
+    const err = new Error('Pesawat sedang ditempatkan pada aset aktif dan tidak dapat dihapus');
+    err.statusCode = 400;
+    throw err;
+  }
+
+  const [activeLog, activeSchedule] = await Promise.all([
+    prisma.operational_logs.findFirst({
+      where: {
+        exit_time: null,
+        OR: [
+          { aircraft_id: aircraftId },
+          { registration_number: { equals: aircraft.registration_number, mode: 'insensitive' } }
+        ]
+      }
+    }),
+    prisma.flight_schedules.findFirst({
+      where: {
+        aircraft_id: aircraftId,
+        status: { in: ['Menunggu Verifikasi', 'Menunggu Verifikasi Petugas', 'Pending', 'Disetujui', 'Checked-In'] }
+      }
+    })
+  ]);
+
+  if (activeLog || activeSchedule) {
+    const err = new Error('Pesawat masih memiliki jadwal aktif atau sedang parkir di lapangan sehingga tidak dapat dihapus');
+    err.statusCode = 400;
+    throw err;
+  }
+
   return await prisma.aircrafts.delete({
-    where: { id: parseInt(id) }
+    where: { id: aircraftId }
   });
 };

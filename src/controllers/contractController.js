@@ -60,9 +60,23 @@ exports.updateContract = async (req, res, next) => {
   }
 };
 
+const resolveTenantId = async (user) => {
+  if (user?.tenant_id) {
+    const parsed = Number.parseInt(user.tenant_id, 10);
+    if (Number.isInteger(parsed) && parsed > 0) return parsed;
+  }
+  if (!user?.id) return null;
+  const tenant = await prisma.tenants.findFirst({ where: { user_id: Number.parseInt(user.id, 10) }, select: { id: true } });
+  return tenant?.id ?? null;
+};
+
 exports.getTenantContracts = async (req, res, next) => {
   try {
-    const contracts = await contractService.getContractsByTenant(req.user.tenant_id);
+    const tenantId = await resolveTenantId(req.user);
+    if (!tenantId) {
+      return res.status(404).json({ success: false, message: 'Profil tenant tidak ditemukan untuk akun ini' });
+    }
+    const contracts = await contractService.getContractsByTenant(tenantId);
     res.status(200).json({ success: true, data: contracts });
   } catch (error) {
     next(error);
@@ -71,7 +85,11 @@ exports.getTenantContracts = async (req, res, next) => {
 
 exports.getTenantContractById = async (req, res, next) => {
   try {
-    const contract = await contractService.getContractByIdAndTenant(req.params.id, req.user.tenant_id);
+    const tenantId = await resolveTenantId(req.user);
+    if (!tenantId) {
+      return res.status(404).json({ success: false, message: 'Profil tenant tidak ditemukan untuk akun ini' });
+    }
+    const contract = await contractService.getContractByIdAndTenant(req.params.id, tenantId);
     res.status(200).json({ success: true, data: contract });
   } catch (error) {
     next(error);
@@ -80,12 +98,16 @@ exports.getTenantContractById = async (req, res, next) => {
 
 exports.updateContractStatusByTenant = async (req, res, next) => {
   try {
+    const tenantId = await resolveTenantId(req.user);
+    if (!tenantId) {
+      return res.status(404).json({ success: false, message: 'Profil tenant tidak ditemukan untuk akun ini' });
+    }
     const { status, tenant_signature } = req.body;
-    // Tenant only allowed to set Approved, Rejected, or Waiting Payment
-    if (!['Approved', 'Rejected', 'Waiting Payment'].includes(status)) {
+    // Tenant only allowed to set Approved, Rejected, Waiting Payment, or Menunggu Pengesahan Kadis
+    if (!['Approved', 'Rejected', 'Waiting Payment', 'Menunggu Pengesahan Kadis'].includes(status)) {
       return res.status(400).json({ success: false, message: 'Invalid status update by Tenant' });
     }
-    const updatedContract = await contractService.updateContractStatusByTenant(req.params.id, req.user.tenant_id, status, tenant_signature);
+    const updatedContract = await contractService.updateContractStatusByTenant(req.params.id, tenantId, status, tenant_signature);
     res.status(200).json({ success: true, message: 'Contract status updated', data: updatedContract });
   } catch (error) {
     next(error);
@@ -94,8 +116,12 @@ exports.updateContractStatusByTenant = async (req, res, next) => {
 
 exports.extendContract = async (req, res, next) => {
   try {
+    const tenantId = await resolveTenantId(req.user);
+    if (!tenantId) {
+      return res.status(404).json({ success: false, message: 'Profil tenant tidak ditemukan untuk akun ini' });
+    }
     const { new_end_date } = req.body;
-    const newApplication = await contractService.extendContract(req.params.id, req.user.tenant_id, new_end_date);
+    const newApplication = await contractService.extendContract(req.params.id, tenantId, new_end_date);
     res.status(201).json({ success: true, message: 'Extension requested successfully', data: newApplication });
   } catch (error) {
     next(error);
@@ -115,12 +141,16 @@ exports.terminateContract = async (req, res, next) => {
 
 exports.uploadSignature = async (req, res, next) => {
   try {
+    const tenantId = await resolveTenantId(req.user);
+    if (!tenantId) {
+      return res.status(404).json({ success: false, message: 'Profil tenant tidak ditemukan untuk akun ini' });
+    }
     if (!req.file) {
       return res.status(400).json({ success: false, message: 'File is required' });
     }
     // multer-storage-cloudinary provides the remote URL in req.file.path
     const fileUrl = req.file.path;
-    const updatedContract = await contractService.uploadSignature(req.params.id, req.user.tenant_id, fileUrl);
+    const updatedContract = await contractService.uploadSignature(req.params.id, tenantId, fileUrl);
 
     // Notify Kadis & Admin that a contract is waiting for endorsement
     notifyRole(

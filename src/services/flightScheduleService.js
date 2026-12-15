@@ -162,8 +162,13 @@ exports.createSchedule = async (tenantId, payload, fileUrl) => {
   const MOZES_AVIATION_APPLICATION_TYPES = [
     'Sewa Hanggar',
     'Sewa Apron',
+    'Hybrid',
+    'Sewa Hybrid',
     'Sewa Hanggar & Apron (Hybrid)',
-    'Sewa Hanggar & Apron'
+    'Sewa Hanggar & Apron',
+    'Perpanjangan Sewa Hanggar',
+    'Perpanjangan Sewa Apron',
+    'Perpanjangan Sewa Hybrid'
   ];
   const TERMINAL_APP_STATUSES = ['Selesai', 'Expired', 'Ditolak', 'Rejected', 'Batal', 'Dibatalkan', 'Cancelled'];
 

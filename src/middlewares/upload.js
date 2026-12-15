@@ -10,6 +10,7 @@ const SUB_FOLDER_MAP = {
   profile_picture: 'Profiles',
   log_evidence: 'Logs',
   signature_file: 'Kontrak',
+  signed_file: 'Kontrak',
   official_letter: 'Permohonan',
   flight_plan_doc: 'FlightPlans',
   permit_pdf: 'Tiket',
@@ -62,8 +63,8 @@ const resolveCompanyName = async (req) => {
       console.error('Failed to fetch invoice tenant name for Cloudinary folder:', err);
     }
   }
-  // Cek jika route memiliki parameter schedule id (misal: /api/flight-schedules/:id/verify)
-  const isScheduleRoute = (req.originalUrl || '').includes('/flight-schedules');
+  // Cek jika route memiliki parameter schedule id (misal: /api/schedules/:id/verify)
+  const isScheduleRoute = (req.originalUrl || '').includes('/schedules') || (req.originalUrl || '').includes('/flight-schedules');
   if (isScheduleRoute && /^\d+$/.test(rawId)) {
     try {
       const sch = await prisma.flight_schedules.findUnique({

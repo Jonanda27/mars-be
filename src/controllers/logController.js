@@ -110,6 +110,13 @@ exports.getAllLogs = async (req, res, next) => {
 exports.getActiveLogs = async (req, res, next) => {
   try {
     const logs = await logService.getActiveLogs();
+    if (req.user?.role === 'tenant') {
+      const tenantId = Number.parseInt(req.user.tenant_id, 10);
+      const ownLogs = Number.isInteger(tenantId)
+        ? logs.filter((l) => Number(l.tenant_id) === tenantId || Number(l.contracts?.tenant_id) === tenantId)
+        : [];
+      return res.status(200).json({ success: true, data: ownLogs });
+    }
     const scopedLogs = filterOperationalLogsByScope(logs, req.user);
     res.status(200).json({ success: true, data: scopedLogs });
   } catch (error) {

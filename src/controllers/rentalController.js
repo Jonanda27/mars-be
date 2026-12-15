@@ -328,13 +328,12 @@ exports.updateApplicationStatus = async (req, res, next) => {
     // Notify the tenant about the status change
     const tenantUserId = await getTenantUserId(app.tenant_id);
     if (tenantUserId) {
-      const isMiniApp = (app.application_type || '').toLowerCase().includes('mini');
       createNotification(
         tenantUserId, 
         'Status Permohonan Diperbarui', 
         `Permohonan Anda (${app.application_number}) sekarang berstatus: ${status}`, 
         status === 'Surat Disetujui' || status === 'Aktif' || status === 'Draft PKS' || status === 'Draft Kontrak' ? 'SUCCESS' : 'INFO', 
-        isMiniApp ? '/tenant/mini-airport' : `/tenant/permohonan/${id}`
+        `/tenant/permohonan/${id}`
       );
     }
 
@@ -501,9 +500,10 @@ exports.getPendingExtensions = async (req, res, next) => {
   try {
     const airportId = req.user?.airport_id || null;
     const pendingExtensions = await rentalService.getPendingExtensions(airportId);
+    const scopedExtensions = filterApplicationsByScope(pendingExtensions, req.user);
     res.status(200).json({
       success: true,
-      data: pendingExtensions
+      data: scopedExtensions
     });
   } catch (error) {
     next(error);

@@ -263,12 +263,16 @@ exports.verifyLetter = async (id, status) => {
     });
   }
 
-  const isHanggar = Boolean(
-    app.application_type?.toLowerCase().includes('hanggar') ||
+  const appTypeLower = (app.application_type || '').toLowerCase();
+  const assetJenisLower = (app.assets?.jenis_aset || '').toLowerCase();
+  const isRuangan = appTypeLower.includes('ruang') || (assetJenisLower.includes('ruang') && !appTypeLower.includes('hanggar') && !appTypeLower.includes('apron'));
+
+  const isHanggar = !isRuangan && Boolean(
+    appTypeLower.includes('hanggar') ||
     app.assets?.kategori?.toLowerCase().includes('hanggar')
   );
-  const isApron = Boolean(
-    app.application_type?.toLowerCase().includes('apron') ||
+  const isApron = !isRuangan && Boolean(
+    appTypeLower.includes('apron') ||
     app.assets?.kategori?.toLowerCase().includes('apron')
   );
 
@@ -378,9 +382,20 @@ exports.completeDetails = async (id, payload) => {
   const existingApp = await prisma.rental_applications.findUnique({
     where: { id: appId },
     include: {
-      tenants: { select: { id: true, jenis_tenant: true } }
+      tenants: { select: { id: true, jenis_tenant: true } },
+      contracts: true
     }
   });
+  if (!existingApp) {
+    const err = new Error('Permohonan tidak ditemukan');
+    err.statusCode = 404;
+    throw err;
+  }
+  if (!['Surat Disetujui', 'Menunggu Validasi Admin'].includes(existingApp.status)) {
+    const err = new Error(`Permohonan berstatus "${existingApp.status}" tidak dapat diubah detail layanannya.`);
+    err.statusCode = 400;
+    throw err;
+  }
 
   const selectedAssetIds = parseSelectedAssetIds(payload);
   const selectedAssets = selectedAssetIds.length > 0
@@ -407,8 +422,20 @@ exports.completeDetails = async (id, payload) => {
     }
   }
 
-  let contractId = existingApp?.contract_id;
-  if (!contractId && existingApp?.tenant_id) {
+  const reqAppTypeLower = (payload.application_type || existingApp?.application_type || '').toLowerCase();
+  const isRuanganSubmission = reqAppTypeLower.includes('ruang') ||
+    (selectedAssets.length > 0 && selectedAssets.every(a => (a?.jenis_aset || '').toLowerCase().includes('ruang')) && !reqAppTypeLower.includes('hanggar') && !reqAppTypeLower.includes('apron') && !reqAppTypeLower.includes('mini'));
+  const needsPayungAttachment = !isRuanganSubmission && (
+    reqAppTypeLower.includes('hanggar') ||
+    reqAppTypeLower.includes('apron') ||
+    reqAppTypeLower.includes('mini') ||
+    !reqAppTypeLower
+  );
+
+  let contractId = isRuanganSubmission && isPayungContract(existingApp?.contracts?.contract_type)
+    ? null
+    : existingApp?.contract_id;
+  if (!contractId && needsPayungAttachment && existingApp?.tenant_id) {
     const activePayung = await prisma.contracts.findFirst({
       where: {
         tenant_id: existingApp.tenant_id,
@@ -448,6 +475,17 @@ exports.completeDetails = async (id, payload) => {
   }
 
   if (chosenIds.size > 0 || chosenRegs.size > 0) {
+    let existingSpec = existingApp.specific_needs;
+    if (typeof existingSpec === 'string') {
+      try { existingSpec = JSON.parse(existingSpec); } catch (e) { existingSpec = {}; }
+    }
+    const extendFromContractId = existingSpec?.extend_from_contract_id
+      ? Number.parseInt(existingSpec.extend_from_contract_id, 10)
+      : null;
+
+    const reqStart = payload.start_date ? new Date(payload.start_date) : null;
+    const reqEnd = payload.end_date ? new Date(payload.end_date) : null;
+
     const conflictingApps = await prisma.rental_applications.findMany({
       where: {
         id: { not: appId },
@@ -457,12 +495,25 @@ exports.completeDetails = async (id, payload) => {
       select: {
         id: true,
         application_number: true,
+        contract_id: true,
         status: true,
+        start_date: true,
+        end_date: true,
         specific_needs: true
       }
     });
 
     for (const cApp of conflictingApps) {
+      if (extendFromContractId && cApp.contract_id === extendFromContractId) {
+        continue;
+      }
+      if (reqStart && reqEnd && cApp.start_date && cApp.end_date) {
+        const cStart = new Date(cApp.start_date);
+        const cEnd = new Date(cApp.end_date);
+        if (cEnd < reqStart || cStart > reqEnd) {
+          continue;
+        }
+      }
       let cSpec = cApp.specific_needs;
       if (typeof cSpec === 'string') {
         try { cSpec = JSON.parse(cSpec); } catch (e) {}
@@ -618,10 +669,27 @@ const calculateContractAmounts = async (application, asset) => {
   const months = Math.max(1, diffMonths);
 
   const isHanggar = asset.jenis_aset?.toLowerCase().includes('hanggar');
+  const isApron = asset.jenis_aset?.toLowerCase().includes('apron');
   if (isHanggar && application.specific_needs) {
     const totalTarifPerMalam = await calculateHanggarTariff(application.specific_needs);
     return {
       totalAmount: diffDays * totalTarifPerMalam,
+      tarifSatuan: totalTarifPerMalam
+    };
+  }
+  if (isApron) {
+    const spec = typeof application.specific_needs === 'string'
+      ? JSON.parse(application.specific_needs || '{}')
+      : (application.specific_needs || {});
+    const aircraftCount = Math.max(1, Array.isArray(spec.aircraft_ids) ? spec.aircraft_ids.length : (Array.isArray(spec.aircraft_details) ? spec.aircraft_details.length : 1));
+    let apronRate = 2000000;
+    if (asset.master_tariff_id) {
+      const mt = await prisma.master_tariffs.findUnique({ where: { id: Number.parseInt(asset.master_tariff_id, 10) } });
+      if (mt?.tarif) apronRate = Number(mt.tarif);
+    }
+    const totalTarifPerMalam = apronRate * aircraftCount;
+    return {
+      totalAmount: Math.max(1, diffDays) * totalTarifPerMalam,
       tarifSatuan: totalTarifPerMalam
     };
   }
@@ -632,7 +700,8 @@ const calculateContractAmounts = async (application, asset) => {
     });
     if (masterTariff) {
       const tarifSatuan = Number(masterTariff.tarif);
-      const isPerM2 = masterTariff.satuan?.toLowerCase().includes('m2');
+      const satuanLower = masterTariff.satuan?.toLowerCase() || '';
+      const isPerM2 = satuanLower.includes('m2') || satuanLower.includes('m²');
       const totalAmount = isPerM2
         ? months * tarifSatuan * (asset.luas || 1)
         : months * tarifSatuan;
@@ -844,13 +913,36 @@ exports.getApplicationById = async (id) => {
       assets: {
         include: { master_tariffs: true }
       },
+      rental_application_assets: {
+        include: {
+          assets: {
+            include: { master_tariffs: true }
+          }
+        }
+      },
       contracts: {
         include: {
           tenants: true,
           assets: {
             include: { master_tariffs: true }
           },
+          contract_assets: {
+            include: {
+              assets: {
+                include: { master_tariffs: true }
+              }
+            }
+          },
           invoices: {
+            include: {
+              tenants: true,
+              contracts: {
+                include: {
+                  tenants: true,
+                  assets: true
+                }
+              }
+            },
             orderBy: { id: 'asc' }
           }
         }
@@ -881,21 +973,39 @@ exports.getApplicationById = async (id) => {
 };
 
 const checkAppRequiresPayung = async (app) => {
-  const isHangar = Boolean(
-    app.application_type?.toLowerCase().includes('hanggar') ||
+  const appTypeLower = (app.application_type || '').toLowerCase();
+  const assetJenisLower = (app.assets?.jenis_aset || '').toLowerCase();
+  const isRuangan = appTypeLower.includes('ruang') || (assetJenisLower.includes('ruang') && !appTypeLower.includes('hanggar') && !appTypeLower.includes('apron'));
+  if (isRuangan) return false;
+
+  const isAviation = Boolean(
+    appTypeLower.includes('hanggar') ||
+    appTypeLower.includes('apron') ||
+    appTypeLower.includes('hybrid') ||
     app.assets?.kategori?.toLowerCase().includes('hanggar') ||
+    app.assets?.kategori?.toLowerCase().includes('apron') ||
     isPayungContract(app.contracts?.contract_type)
   );
-  if (!isHangar) return false;
+  if (!isAviation) return false;
 
-  if (app.status === 'Menunggu TTD Kontrak Payung') return true;
-  if (isPayungContract(app.contracts?.contract_type)) return true;
+  if (['Menunggu TTD Kontrak Payung', 'Menunggu Pengesahan Kadis', 'Perlu Revisi', 'Revisi'].includes(app.status)) {
+    return true;
+  }
+
+  // If the linked Payung contract is already active & not expired, repeat booking skips Step 3
+  if (isPayungContract(app.contracts?.contract_type)) {
+    const cStatus = (app.contracts?.status || '').toLowerCase();
+    const isContractActive = ['aktif', 'active', 'signed'].includes(cStatus);
+    if (isContractActive) return false;
+    return true;
+  }
 
   const activePayung = await prisma.contracts.findFirst({
     where: {
       tenant_id: app.tenant_id,
       contract_type: { contains: 'Payung', mode: 'insensitive' },
-      status: { in: ['Aktif', 'Active'] }
+      status: { in: ['Aktif', 'Active', 'Signed'] },
+      OR: [{ end_date: null }, { end_date: { gte: new Date() } }]
     }
   });
   return !activePayung;
@@ -918,7 +1028,7 @@ const validateHangarCapacity = async (app, finalAssetId) => {
     }
   }
 
-  const capacity = await assetService.getHangarCapacity(finalAssetId);
+  const capacity = await assetService.getHangarCapacity(finalAssetId, app.id);
   if (requestedArea > capacity.remainingArea) {
     throw new Error(`Kapasitas Hanggar tidak mencukupi. Sisa ruang: ${capacity.remainingArea} m2, Dibutuhkan: ${requestedArea} m2.`);
   }
@@ -1022,9 +1132,13 @@ exports.updateApplicationStatus = async (id, status, assetIdOverride, allocatedS
   }
 
   const isMini = (app.application_type || '').toLowerCase().includes('mini');
-  const isHangar = (app.application_type || '').toLowerCase().includes('hanggar') || 
+  const isRuangan = (app.application_type || '').toLowerCase().includes('ruang') ||
+                    ((app.assets?.jenis_aset || '').toLowerCase().includes('ruang') && !(app.application_type || '').toLowerCase().includes('hanggar'));
+  const isHangar = !isRuangan && (
+                   (app.application_type || '').toLowerCase().includes('hanggar') || 
                    (app.assets?.kategori || '').toLowerCase().includes('hanggar') || 
-                   isPayungContract(app.contracts?.contract_type);
+                   isPayungContract(app.contracts?.contract_type)
+  );
 
   if (isMini) {
     if (status === 'Aktif' || status === 'Approved') {
@@ -1105,7 +1219,19 @@ exports.getApprovedApplications = async () => {
   return await prisma.rental_applications.findMany({
     where: { 
       status: { in: ['Signed', 'Aktif'] },
-      application_type: { in: ['Sewa Hanggar', 'Sewa Apron', 'Hybrid', 'Sewa Hybrid'] }
+      application_type: {
+        in: [
+          'Sewa Hanggar',
+          'Sewa Apron',
+          'Hybrid',
+          'Sewa Hybrid',
+          'Sewa Hanggar & Apron (Hybrid)',
+          'Sewa Hanggar & Apron',
+          'Perpanjangan Sewa Hanggar',
+          'Perpanjangan Sewa Apron',
+          'Perpanjangan Sewa Hybrid'
+        ]
+      }
     }, // Signed / Aktif Hanggar & Apron applications can be checked in by Petugas Mozes
     include: {
       tenants: true,
@@ -1651,15 +1777,32 @@ const createExtensionSkrdInvoice = async (app, allocatedAsset, originalEndDateSt
   };
 
   let extensionAmount = 0;
-  const isHanggar = allocatedAsset.jenis_aset?.toLowerCase().includes('hanggar');
-  if (!isHanggar && allocatedAsset.master_tariff_id) {
+  const appWithRooms = await prisma.rental_applications.findUnique({
+    where: { id: app.id },
+    include: {
+      rental_application_assets: {
+        include: { assets: { include: { master_tariffs: true } } }
+      }
+    }
+  });
+  const roomAssets = (appWithRooms?.rental_application_assets || []).map(r => r.assets).filter(Boolean);
+  const assetKind = (allocatedAsset.jenis_aset || '').toLowerCase();
+  const isHanggar = assetKind.includes('hanggar');
+  const isApron = assetKind.includes('apron');
+
+  if (!isHanggar && !isApron && roomAssets.length > 1) {
+    for (const rAsset of roomAssets) {
+      const calc = await calculateContractAmounts(extAppWindow, rAsset);
+      extensionAmount += calc.totalAmount;
+    }
+  } else if (!isHanggar && !isApron && allocatedAsset.master_tariff_id) {
     const masterTariff = await prisma.master_tariffs.findUnique({
       where: { id: Number.parseInt(allocatedAsset.master_tariff_id, 10) }
     });
     if (masterTariff) {
       const satuanLower = (masterTariff.satuan || '').toLowerCase();
       const tarifSatuan = Number(masterTariff.tarif) || 0;
-      const isPerM2 = satuanLower.includes('m2');
+      const isPerM2 = satuanLower.includes('m2') || satuanLower.includes('m²');
       const multiplier = isPerM2 ? (allocatedAsset.luas || 1) : 1;
       if (satuanLower.includes('hari') || satuanLower.includes('malam')) {
         const diffTime = Math.abs(new Date(newEndDateStr).getTime() - new Date(originalEndDateStr).getTime());
@@ -1683,10 +1826,9 @@ const createExtensionSkrdInvoice = async (app, allocatedAsset, originalEndDateSt
   const seqVal = await getNextSequenceValue('invoices');
   const invoiceNumber = `SKRD/${year}/${month}/${padSeq(seqVal)}`;
 
-  const assetKind = (allocatedAsset.jenis_aset || '').toLowerCase();
-  const invoiceType = assetKind.includes('hanggar')
+  const invoiceType = isHanggar
     ? 'Sewa Hanggar'
-    : assetKind.includes('apron')
+    : isApron
       ? 'Sewa Apron'
       : 'Sewa Ruangan';
 
@@ -1862,7 +2004,7 @@ exports.reviewExtension = async (applicationId, reviewerUser, payload) => {
       spec.extension_request.skrd_amount = Number(createdSkrd.amount);
     }
 
-    if (app.contract_id) {
+    if (app.contract_id && !isPayungContract(app.contracts?.contract_type)) {
       const contractUpdate = { end_date: new Date(newEndDateStr) };
       if (createdSkrd && app.contracts?.total_amount != null) {
         contractUpdate.total_amount = Number(app.contracts.total_amount) + Number(createdSkrd.amount);

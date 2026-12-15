@@ -36,6 +36,7 @@ exports.getContractById = async (id) => {
 
 const ALLOWED_CONTRACT_STATUSES = new Set([
   'Draft', 'Menunggu TTD Tenant', 'Menunggu Pengesahan Kadis', 'Menunggu Validasi Admin',
+  'Waiting Payment', 'Perlu Revisi', 'Expiring',
   'Aktif', 'Active', 'Revisi', 'Ditolak', 'Rejected', 'Terminated', 'Selesai', 'Expired'
 ]);
 
@@ -104,8 +105,11 @@ exports.getContractByIdAndTenant = async (id, tenantId) => {
 exports.updateContractStatusByTenant = async (id, tenantId, status, tenant_signature) => {
   const contract = await this.getContractByIdAndTenant(id, tenantId);
   
-  if (contract.status !== 'Review') {
-    throw new Error('Only contracts in Review status can be Approved or Rejected by tenant');
+  const allowedSourceStatuses = new Set(['review', 'menunggu ttd tenant', 'menunggu tanda tangan', 'draft', 'perlu revisi', 'revisi']);
+  if (!allowedSourceStatuses.has((contract.status || '').toLowerCase())) {
+    const err = new Error(`Kontrak berstatus "${contract.status}" tidak dapat ditandatangani oleh tenant`);
+    err.statusCode = 400;
+    throw err;
   }
 
   const updatedContract = await prisma.contracts.update({
@@ -115,9 +119,6 @@ exports.updateContractStatusByTenant = async (id, tenantId, status, tenant_signa
       tenant_signature: tenant_signature !== undefined ? tenant_signature : undefined
     }
   });
-
-  // Invoice will now be generated manually by Admin at the end of the rental period (SKRD)
-  // as per the new business rules.
 
   return updatedContract;
 };
@@ -149,16 +150,26 @@ exports.extendContract = async (id, tenantId, newEndDate) => {
     : contract.rental_applications;
   const specificNeeds = originalApp?.specific_needs || null;
 
+  const isPayung = (contract.contract_type || '').toLowerCase().includes('payung');
+  const assetKindLower = (contract.assets?.jenis_aset || '').toLowerCase();
+  const appType = isPayung || assetKindLower.includes('hanggar')
+    ? 'Perpanjangan Sewa Hanggar'
+    : assetKindLower.includes('apron')
+      ? 'Perpanjangan Sewa Apron'
+      : 'Perpanjangan Sewa Ruangan';
+
   const newApplication = await prisma.rental_applications.create({
     data: {
       application_number: applicationNumber,
+      application_type: appType,
+      contract_id: isPayung ? contract.id : null,
       tenant_id: Number.parseInt(tenantId, 10),
       asset_id: contract.asset_id,
       purpose: `Perpanjangan Kontrak No: ${contract.contract_number}`,
       specific_needs: specificNeeds ? structuredClone(specificNeeds) : null,
       start_date: newStartDate,
       end_date: parsedNewEndDate,
-      status: 'Pending'
+      status: 'Menunggu Verifikasi Kadis'
     }
   });
 
@@ -277,27 +288,53 @@ exports.terminateContract = async (id) => {
 };
 
 exports.uploadSignature = async (id, tenantId, fileUrl) => {
-  const contract = await prisma.contracts.findUnique({ where: { id: Number.parseInt(id, 10) } });
-  if (!contract) throw new Error('Contract not found');
+  const contractId = Number.parseInt(id, 10);
+  const contract = await prisma.contracts.findUnique({ where: { id: contractId } });
+  if (!contract) {
+    const err = new Error('Kontrak tidak ditemukan');
+    err.statusCode = 404;
+    throw err;
+  }
   if (['Terminated', 'Dibatalkan', 'Selesai', 'Rejected', 'Ditolak'].includes(contract.status)) {
-    const err = new Error(`Kontrak berstatus ${contract.status} tidak dapat disahkan oleh Kepala Dinas`);
+    const err = new Error(`Kontrak berstatus ${contract.status} tidak dapat diunggah tanda tangan`);
     err.statusCode = 400;
     throw err;
   }
-  if (contract.tenant_id !== Number.parseInt(tenantId, 10)) throw new Error('Unauthorized');
+  if (contract.tenant_id !== Number.parseInt(tenantId, 10)) {
+    const err = new Error('Unauthorized');
+    err.statusCode = 403;
+    throw err;
+  }
   
-  if (contract.status !== 'Menunggu TTD Tenant' && contract.status !== 'Draft' && contract.status !== 'Review') {
-    throw new Error('Contract is not waiting for signature');
+  if (!['Menunggu TTD Tenant', 'Draft', 'Review', 'Perlu Revisi', 'Revisi'].includes(contract.status)) {
+    const err = new Error(`Kontrak berstatus ${contract.status} tidak sedang menunggu tanda tangan tenant`);
+    err.statusCode = 400;
+    throw err;
   }
 
   // Update the contract: signed document uploaded, waiting for Kadis endorsement
-  const updatedContract = await prisma.contracts.update({
-    where: { id: Number.parseInt(id, 10) },
-    data: {
-      signed_document_url: fileUrl,
-      tenant_signature: new Date().toISOString(),
-      status: 'Menunggu Pengesahan Kadis'
-    }
+  const isPayung = (contract.contract_type || '').toLowerCase().includes('payung');
+  const updatedContract = await prisma.$transaction(async (tx) => {
+    const updated = await tx.contracts.update({
+      where: { id: contractId },
+      data: {
+        signed_document_url: fileUrl,
+        tenant_signature: new Date().toISOString(),
+        status: 'Menunggu Pengesahan Kadis'
+      }
+    });
+
+    await tx.rental_applications.updateMany({
+      where: {
+        contract_id: contractId,
+        status: { in: ['Perlu Revisi', 'Revisi', 'Menunggu TTD Kontrak Payung'] }
+      },
+      data: {
+        status: isPayung ? 'Menunggu Pengesahan Kadis' : 'Draft Kontrak'
+      }
+    });
+
+    return updated;
   });
 
   return updatedContract;
@@ -383,9 +420,13 @@ exports.approveContractByKadis = async (id, kadisName = 'Kepala Dinas', kadisSig
                            contract.contract_type === 'PKS Payung Mini Airport' || 
                            contract.contract_type === 'PKS Payung Mozes Kilangin' ||
                            (contract.contract_type || '').toLowerCase().includes('payung');
-  const isRuangan = !isPayungContract && Boolean(
-    (contract.assets?.jenis_aset || '').toLowerCase().includes('ruang') ||
-    contract.contract_type === 'Sewa Ruangan' ||
+  const assetKindLower = (contract.assets?.jenis_aset || '').toLowerCase();
+  const contractTypeLower = (contract.contract_type || '').toLowerCase();
+  const isEmergency = contractTypeLower.includes('darurat');
+  const isAviationAsset = assetKindLower.includes('hanggar') || assetKindLower.includes('apron');
+  const isRuangan = !isPayungContract && !isEmergency && !isAviationAsset && Boolean(
+    assetKindLower.includes('ruang') ||
+    contractTypeLower.includes('ruang') ||
     contract.asset_id
   );
   if (isRuangan) {

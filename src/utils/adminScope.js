@@ -50,6 +50,9 @@ function getAdminScope(user) {
   if (r === 'admin_ruangan' || r === 'adminruangan') {
     return ADMIN_SCOPES.RUANGAN;
   }
+  if (r === 'admin_mini_airport' || r === 'adminminiairport' || (typeof user === 'object' && user?.mini_airport_id)) {
+    return ADMIN_SCOPES.MINI;
+  }
   if (r === 'admin') {
     return ADMIN_SCOPES.ALL_MOZES;
   }
@@ -73,6 +76,10 @@ function classifyApplication(app) {
   const assetJenis = (app.assets?.jenis_aset || '').toLowerCase();
   const assetKategori = (app.assets?.kategori || '').toLowerCase();
   const assetNama = (app.assets?.nama_aset || '').toLowerCase();
+
+  if (appType.includes('ruang') || (assetJenis.includes('ruang') && !appType.includes('hanggar') && !appType.includes('apron'))) {
+    return 'RUANGAN';
+  }
 
   let specStr = '';
   if (app.specific_needs) {

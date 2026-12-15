@@ -134,8 +134,10 @@ exports.updateProfile = async (id, data) => {
 
   // Set status to pending if NIB or NPWP was updated
   let newStatus = tenant.status_verifikasi;
+  let clearRejection = false;
   if ((data.nib && data.nib !== tenant.nib) || (data.npwp && data.npwp !== tenant.npwp)) {
     newStatus = 'Pending';
+    clearRejection = true;
   }
 
   const updatedTenant = await prisma.tenants.update({
@@ -147,7 +149,8 @@ exports.updateProfile = async (id, data) => {
       pic: data.pic !== undefined ? data.pic : tenant.pic,
       nomor_telepon: data.nomor_telepon !== undefined ? data.nomor_telepon : tenant.nomor_telepon,
       email: data.email !== undefined ? data.email : tenant.email,
-      status_verifikasi: newStatus
+      status_verifikasi: newStatus,
+      ...(clearRejection ? { alasan_penolakan: null } : {})
     }
   });
 

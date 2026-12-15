@@ -160,11 +160,17 @@ exports.changePassword = async (req, res, next) => {
         'string.empty': 'Password lama wajib diisi',
         'any.required': 'Password lama wajib diisi'
       }),
-      newPassword: joi.string().min(6).max(100).required().messages({
-        'string.min': 'Password baru minimal 6 karakter',
-        'string.empty': 'Password baru wajib diisi',
-        'any.required': 'Password baru wajib diisi'
-      }),
+      newPassword: joi.string()
+        .min(8)
+        .max(100)
+        .pattern(/^(?=.*[A-Za-z])(?=.*\d).+$/)
+        .required()
+        .messages({
+          'string.min': 'Password baru minimal 8 karakter',
+          'string.pattern.base': 'Password baru wajib mengandung kombinasi huruf dan angka',
+          'string.empty': 'Password baru wajib diisi',
+          'any.required': 'Password baru wajib diisi'
+        }),
       confirmPassword: joi.string().valid(joi.ref('newPassword')).required().messages({
         'any.only': 'Konfirmasi password baru tidak cocok',
         'any.required': 'Konfirmasi password baru wajib diisi'
