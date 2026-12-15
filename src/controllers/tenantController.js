@@ -30,6 +30,11 @@ const checkTenantAccess = (targetTenantId, user, res, allowStaffRoles) => {
   return true;
 };
 
+exports.ensureLegalitasUploadAuthorized = (req, res, next) => {
+  if (!checkTenantAccess(req.params.id, req.user, res, ['admin', ...ROLE_GROUPS.DISHUB_ALL_ACCESS])) return;
+  next();
+};
+
 exports.getTenant = async (req, res, next) => {
   try {
     if (!checkTenantAccess(req.params.id, req.user, res, [...ROLE_GROUPS.FINANCIAL_REPORT_READ, 'petugas', 'pengawas_rekap'])) return;

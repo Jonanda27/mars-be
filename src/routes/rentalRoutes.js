@@ -9,7 +9,7 @@ router.post('/', authMiddleware, authorizeRoles('tenant'), upload.single('offici
 router.get('/tenant', authMiddleware, authorizeRoles('tenant'), rentalController.getTenantApplications);
 
 router.get('/admin', authMiddleware, authorizeRoles('admin', ...ROLE_GROUPS.DISHUB_ALL_ACCESS), rentalController.getAllApplications);
-router.get('/approved', authMiddleware, rentalController.getApprovedApplications);
+router.get('/approved', authMiddleware, authorizeRoles(...ROLE_GROUPS.FIELD_CHECKIN_OPS, ...ROLE_GROUPS.DISHUB_ALL_ACCESS), rentalController.getApprovedApplications);
 
 // Lease Extension Routes (placed before /:id)
 router.get('/extensions/pending', authMiddleware, authorizeRoles(...ROLE_GROUPS.FIELD_REKAP_READ, 'sekretaris', 'petugas_lapangan'), rentalController.getPendingExtensions);

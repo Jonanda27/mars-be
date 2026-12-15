@@ -19,7 +19,7 @@ router.post('/emergency-payment/:token/upload', upload.single('receipt'), invoic
 router.get('/:id', protect, invoiceController.getInvoiceById);
 router.post('/generate-skrd/:contractId', protect, authorize(...ROLE_GROUPS.BILLING_MANAGERS, ...ROLE_GROUPS.DISHUB_ALL_ACCESS), invoiceController.generateSkrd);
 router.post('/generate-skrd-overstay/:logId', protect, authorize(...ROLE_GROUPS.BILLING_MANAGERS, ...ROLE_GROUPS.DISHUB_ALL_ACCESS), invoiceController.generateOverstaySkrd);
-router.post('/:id/upload-receipt', protect, authorize('tenant'), upload.single('receipt'), invoiceController.uploadReceipt);
+router.post('/:id/upload-receipt', protect, authorize('tenant'), invoiceController.ensureInvoiceUploadAuthorized, upload.single('receipt'), invoiceController.uploadReceipt);
 router.post('/:id/scan-receipt', protect, authorize('tenant', ...ROLE_GROUPS.BILLING_MANAGERS, ...ROLE_GROUPS.DISHUB_ALL_ACCESS, ...ROLE_GROUPS.TREASURY_ROLES), invoiceController.scanReceipt);
 router.post('/:id/verify', protect, authorize(...ROLE_GROUPS.BILLING_MANAGERS, ...ROLE_GROUPS.DISHUB_ALL_ACCESS, ...ROLE_GROUPS.TREASURY_ROLES), invoiceController.verifyPayment);
 router.post('/:id/reject-payment', protect, authorize(...ROLE_GROUPS.BILLING_MANAGERS, ...ROLE_GROUPS.DISHUB_ALL_ACCESS, ...ROLE_GROUPS.TREASURY_ROLES), invoiceController.rejectPayment);

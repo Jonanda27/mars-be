@@ -17,8 +17,8 @@ router.post('/emergency-checkin', authMiddleware, authorizeRoles(...LOG_WRITE_RO
 // Update exit
 router.put('/exit/:id', authMiddleware, authorizeRoles(...LOG_WRITE_ROLES), logController.updateLogExit);
 
-// Get active logs (currently checked in)
-router.get('/active', authMiddleware, authorizeRoles(...LOG_READ_ROLES), logController.getActiveLogs);
+// Get active logs (currently checked in — tenant scoped to own aircrafts in controller)
+router.get('/active', authMiddleware, authorizeRoles(...LOG_READ_ROLES, 'tenant'), logController.getActiveLogs);
 
 // Get overstay logs (checked out but overstayed and unbilled)
 router.get('/overstay', authMiddleware, authorizeRoles(...LOG_READ_ROLES), logController.getOverstayLogs);

@@ -45,7 +45,16 @@ const getTenantWarnings = async (req, res, next) => {
 
     const warnings = await prisma.warnings.findMany({
       where: { tenant_id: tenant.id },
-      include: { invoices: true },
+      include: {
+        tenants: true,
+        invoices: {
+          include: {
+            invoice_payments: {
+              orderBy: { created_at: 'asc' }
+            }
+          }
+        }
+      },
       orderBy: { created_at: 'desc' }
     });
 
