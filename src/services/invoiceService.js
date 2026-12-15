@@ -803,18 +803,8 @@ const calculateHanggarLogDetails = async (log) => {
   const exitMidnight = new Date(exitDate.getFullYear(), exitDate.getMonth(), exitDate.getDate()).getTime();
   const calendarDays = Math.max(0, Math.round((exitMidnight - entryMidnight) / (1000 * 60 * 60 * 24)));
 
-  // Jika sudah checkout di hari yang sama dengan durasi < 1 jam (is_overnight = false),
-  // tidak dihitung menginap (0 malam, Rp 0). Jika >= 1 jam, beda hari, atau belum checkout, minimal 1 malam.
-  const durationMs = Math.max(0, exitDate.getTime() - entryDate.getTime());
-  const isSameDayNonOvernight =
-    Boolean(log.exit_time) &&
-    log.is_overnight === false &&
-    durationMs < 60 * 60 * 1000 &&
-    verifiedNights === 0 &&
-    calendarDays === 0;
-  const calculatedNights = isSameDayNonOvernight
-    ? 0
-    : Math.max(1, verifiedNights, calendarDays);
+  // Setiap pesawat yang sudah check-in (termasuk checkout < 1 jam di hari yang sama) dihitung minimal 1 malam.
+  const calculatedNights = Math.max(1, verifiedNights, calendarDays);
 
   // 2. Cari Master Tarif berdasarkan Nomor Registrasi & Tipe Armada
   const aircraft = await prisma.aircrafts.findUnique({
@@ -948,7 +938,7 @@ exports.generateHanggarCheckoutInvoice = async (logId, customRate) => {
   const today = new Date();
   const isEmergency = log.contracts?.contract_type === 'PKS Pendaratan Darurat';
   if (!isEmergency && totalAmount <= 0) {
-    const err = new Error('Pesawat keluar di hari yang sama dengan durasi di bawah 1 jam (0 malam / Rp 0), sehingga tidak perlu diterbitkan e-SKRD.');
+    const err = new Error('Nominal tagihan harus lebih dari Rp 0 untuk menerbitkan e-SKRD.');
     err.statusCode = 400;
     throw err;
   }

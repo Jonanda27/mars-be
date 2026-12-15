@@ -5,12 +5,13 @@ const prisma = require('../config/db');
  * Berdasarkan aturan Perda Pemkab Mimika (per unit per malam)
  */
 exports.calculateParkingFee = async (parking_location, is_overnight, aircraft_type_id, total_nights = 1) => {
-  // Jika tidak menginap (keluar di hari yang sama dengan durasi < 1 jam), GRATIS / Rp 0
-  if (!is_overnight) {
+  // Setiap pesawat yang sudah check-in & check-out dihitung minimal 1 malam
+  const effectiveNights = Math.max(1, Number(total_nights) || 1);
+  if (!is_overnight && effectiveNights < 1) {
     return 0;
   }
 
-  // Jika menginap (durasi >= 1 jam atau beda hari), hitung berdasarkan Lokasi & Tipe Pesawat
+  // Hitung berdasarkan Lokasi & Tipe Pesawat dari master_tariffs
   // Kita cari tarif aktif dari master_tariffs
   const isApronLocation = (parking_location || '').toLowerCase().includes('apron');
   let jenis_layanan = isApronLocation ? 'Sewa Apron' : 'Sewa Hanggar';
