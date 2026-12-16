@@ -13,10 +13,34 @@ const errorHandler = (err, req, res, next) => {
     }
   }
 
-  // Handle Prisma Unique Constraint Error
+  // Handle Prisma Errors
   if (err.code === 'P2002') {
     statusCode = 400;
     message = 'Data yang Anda masukkan sudah terdaftar di sistem (Duplikat).';
+  } else if (err.code === 'P2025') {
+    statusCode = 404;
+    message = 'Data yang diminta tidak ditemukan.';
+  } else if (err.code === 'P2003') {
+    statusCode = 400;
+    message = 'Referensi data terkait tidak valid atau masih digunakan oleh data lain.';
+  } else if (err.code === 'P2023' || err.name === 'PrismaClientValidationError') {
+    statusCode = 400;
+    message = 'Format parameter atau input data tidak valid.';
+  } else if (!err.statusCode && err.message) {
+    const msgLower = err.message.toLowerCase();
+    if (msgLower.includes('not found') || msgLower.includes('tidak ditemukan')) {
+      statusCode = 404;
+    } else if (
+      msgLower.includes('wajib') ||
+      msgLower.includes('tidak valid') ||
+      msgLower.includes('harus') ||
+      msgLower.includes('minimal') ||
+      msgLower.includes('already') ||
+      msgLower.includes('not valid') ||
+      msgLower.includes('sudah ')
+    ) {
+      statusCode = 400;
+    }
   }
   
   // Log error stack for debugging in development

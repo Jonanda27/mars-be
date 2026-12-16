@@ -1,4 +1,5 @@
 const flightScheduleService = require('../services/flightScheduleService');
+const { getAdminScope, ADMIN_SCOPES } = require('../utils/adminScope');
 const tenantService = require('../services/tenantService');
 
 exports.createSchedule = async (req, res, next) => {
@@ -45,6 +46,13 @@ exports.getAllSchedules = async (req, res, next) => {
 
 exports.verifySchedule = async (req, res, next) => {
   try {
+    const scope = getAdminScope(req.user);
+    if (scope === ADMIN_SCOPES.RUANGAN || scope === ADMIN_SCOPES.MINI) {
+      return res.status(403).json({
+        success: false,
+        message: 'Akses ditolak: Verifikasi jadwal penerbangan hanya untuk operasional Hanggar/Apron.'
+      });
+    }
     const scheduleId = req.params.id;
     const officerId = req.user.id;
     const schedule = await flightScheduleService.verifyScheduleByOfficer(scheduleId, officerId, req.body, req.file);
@@ -70,6 +78,13 @@ exports.getTodayExpectedArrivals = async (req, res, next) => {
 
 exports.checkInFromSchedule = async (req, res, next) => {
   try {
+    const scope = getAdminScope(req.user);
+    if (scope === ADMIN_SCOPES.RUANGAN || scope === ADMIN_SCOPES.MINI) {
+      return res.status(403).json({
+        success: false,
+        message: 'Akses ditolak: Check-in jadwal penerbangan hanya untuk operasional Hanggar/Apron.'
+      });
+    }
     const scheduleId = req.params.id;
     const officerId = req.user.id;
     const log = await flightScheduleService.checkInFromSchedule(scheduleId, officerId, req.body);
@@ -86,6 +101,13 @@ exports.checkInFromSchedule = async (req, res, next) => {
 
 exports.resendTicket = async (req, res, next) => {
   try {
+    const scope = getAdminScope(req.user);
+    if (scope === ADMIN_SCOPES.RUANGAN || scope === ADMIN_SCOPES.MINI) {
+      return res.status(403).json({
+        success: false,
+        message: 'Akses ditolak: Pengiriman ulang tiket hanya untuk operasional Hanggar/Apron.'
+      });
+    }
     const scheduleId = req.params.id;
     const result = await flightScheduleService.resendEntryPermitTicket(scheduleId);
 

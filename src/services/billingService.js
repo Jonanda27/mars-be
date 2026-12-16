@@ -45,11 +45,11 @@ exports.calculateParkingFee = async (parking_location, is_overnight, aircraft_ty
     });
     
     if (generalTariff) {
-       return Number(generalTariff.tarif) * total_nights;
+       return Number(generalTariff.tarif) * effectiveNights;
     }
     
     return 0; 
   }
 
-  return Number(tariff.tarif) * total_nights;
+  return Number(tariff.tarif) * effectiveNights;
 };

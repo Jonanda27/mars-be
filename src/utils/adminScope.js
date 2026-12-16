@@ -382,7 +382,7 @@ function filterInvoicesByScope(invoices, user) {
   if (scope === ADMIN_SCOPES.RUANGAN) {
     return mozesInvoices.filter(inv => {
       const cat = classifyInvoiceCategory(inv);
-      return cat === 'RUANGAN';
+      return cat === 'RUANGAN' || cat === 'DENDA_RUANGAN';
     });
   }
 
@@ -430,6 +430,10 @@ function filterAssetsByScope(assets, user) {
     return assets.filter(a => classifyAsset(a) === 'RUANGAN');
   }
 
+  if (scope === ADMIN_SCOPES.MINI) {
+    return assets.filter(a => a.airport_id && Number(a.airport_id) !== 1);
+  }
+
   return assets;
 }
 
@@ -472,6 +476,10 @@ function filterOperationalLogsByScope(logs, user) {
   if (scope === ADMIN_SCOPES.RUANGAN) {
     // Ruangan tidak memiliki pergerakan parkir pesawat harian
     return [];
+  }
+
+  if (scope === ADMIN_SCOPES.MINI) {
+    return logs.filter(l => l.assets?.airport_id && Number(l.assets.airport_id) !== 1);
   }
 
   return logs;

@@ -1,8 +1,10 @@
 const prisma = require('../config/db');
+const { getNextSequenceValue, padSeq } = require('../utils/sequenceGenerator');
 const {
   safeJsonParse,
   isApronLocation,
-  getWitDateParts
+  getWitDateParts,
+  parseWitDateTime
 } = require('../utils/domainHelpers');
 
 exports.emergencyCheckin = async (data) => {
@@ -165,8 +167,8 @@ exports.emergencyCheckin = async (data) => {
   });
 
   if (!tenant) {
-    const tenantCount = await prisma.tenants.count();
-    const tenantIdStr = `TNT-EMG-${String(tenantCount + 1).padStart(3, '0')}`;
+    const tenantSeq = await getNextSequenceValue('tenants');
+    const tenantIdStr = `TNT-EMG-${padSeq(tenantSeq, 3)}`;
     tenant = await prisma.tenants.create({
       data: {
         tenant_id_str: tenantIdStr,
@@ -212,8 +214,8 @@ exports.emergencyCheckin = async (data) => {
   const today = new Date();
   const year = today.getFullYear();
   const month = String(today.getMonth() + 1).padStart(2, '0');
-  const contractCount = await prisma.contracts.count();
-  const contractNumber = `PKS-EMG/${year}/${month}/${String(contractCount + 1).padStart(3, '0')}`;
+  const contractSeq = await getNextSequenceValue('contracts');
+  const contractNumber = `PKS-EMG/${year}/${month}/${padSeq(contractSeq, 3)}`;
 
   contract = await prisma.contracts.create({
     data: {
@@ -224,7 +226,7 @@ exports.emergencyCheckin = async (data) => {
       status: 'Aktif',
       start_date: today,
       jenis_pemanfaatan: `Pendaratan Darurat / Ad-Hoc di ${isApron ? 'Apron' : 'Hanggar'}`,
-      tenant_signature: pic_signature || 'TTE di Lokasi Lapangan',
+      tenant_signature: pic_signature || 'Ditandatangani di Lokasi Lapangan',
       ketentuan_pembayaran: 'Pembayaran retribusi pasca-checkout setelah e-SKRD diterbitkan oleh Dinas Perhubungan Kab. Mimika',
       fasilitas: {
         emergency_reason: emergency_reason || 'Pendaratan Darurat Teknis/Operasional',
@@ -304,6 +306,13 @@ exports.createLogEntry = async (data) => {
     }
   }
 
+  const parsedEntryTime = entry_time ? parseWitDateTime(entry_time) : new Date();
+  if (!parsedEntryTime || Number.isNaN(parsedEntryTime.getTime())) {
+    const err = new Error('Format waktu masuk (entry_time) tidak valid.');
+    err.statusCode = 400;
+    throw err;
+  }
+
   return await prisma.operational_logs.create({
     data: {
       registration_number,
@@ -311,7 +320,7 @@ exports.createLogEntry = async (data) => {
       asset_id: asset_id ? parseInt(asset_id) : null,
       contract_id: contract_id ? parseInt(contract_id) : null,
       application_id: application_id ? parseInt(application_id) : null,
-      entry_time: new Date(entry_time || new Date()),
+      entry_time: parsedEntryTime,
       parking_location: parking_location || 'Hanggar',
       notes,
       evidence_photo,
@@ -454,7 +463,17 @@ exports.updateLogExit = async (id, data) => {
     throw new Error('Armada pada log ini sudah di-checkout sebelumnya');
   }
 
-  const actualExitTime = new Date(exit_time || new Date());
+  const actualExitTime = exit_time ? parseWitDateTime(exit_time) : new Date();
+  if (!actualExitTime || Number.isNaN(actualExitTime.getTime())) {
+    const err = new Error('Format waktu keluar (exit_time) tidak valid.');
+    err.statusCode = 400;
+    throw err;
+  }
+  if (log.entry_time && actualExitTime.getTime() < new Date(log.entry_time).getTime()) {
+    const err = new Error('Waktu keluar (exit_time) tidak boleh lebih awal dari waktu masuk.');
+    err.statusCode = 400;
+    throw err;
+  }
   const entryWit = getWitDateParts(log.entry_time);
   const exitWit = getWitDateParts(actualExitTime);
 

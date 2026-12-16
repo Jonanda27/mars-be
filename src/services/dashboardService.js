@@ -125,11 +125,11 @@ exports.getAdminDashboardStats = async (user = null) => {
     if (isPaidStatus(s)) {
       realisasiPAD += totalDue;
       paidCount++;
-    } else if (s === 'partially paid') {
+    } else if (s === 'partially paid' || (s === 'pending verification' && paidAmt > 0)) {
       realisasiPAD += paidAmt;
       totalPiutang += Math.max(0, totalDue - paidAmt);
     } else if (['unpaid', 'overdue', 'pending verification', 'menunggu verifikasi', 'terbit'].includes(s)) {
-      totalPiutang += totalDue;
+      totalPiutang += Math.max(0, totalDue - paidAmt);
       
       const dueDate = inv.due_date ? new Date(inv.due_date) : null;
       if (dueDate && dueDate < now) {
@@ -223,11 +223,12 @@ exports.getAdminDashboardStats = async (user = null) => {
 
       // 1. Dari active operational_logs (pesawat yang saat ini check-in fisik di lapangan dan belum checkout)
       const matchingActiveLogs = (activeOperationalLogs || []).filter(log => {
-        if (log.asset_id && log.asset_id === asset.id) return true;
-        const parkLoc = (log.parking_location || '').toLowerCase();
+        if (log.asset_id) return Number(log.asset_id) === Number(asset.id);
+        const parkLoc = (log.parking_location || '').toLowerCase().trim();
+        if (!parkLoc) return false;
         const assetName = (asset.nama_aset || '').toLowerCase();
         const assetJenis = (asset.jenis_aset || '').toLowerCase();
-        return parkLoc.includes(assetJenis) || assetName.includes(parkLoc);
+        return assetName.includes(parkLoc) || (assetJenis && parkLoc === assetJenis);
       });
 
       matchingActiveLogs.forEach(log => {
@@ -391,7 +392,7 @@ exports.getAdminDashboardStats = async (user = null) => {
         luas_terpakai: isOccupied ? totalLuas : 0,
         sisa_luas: isOccupied ? 0 : totalLuas,
         occupancy_percent: isOccupied ? 100 : 0,
-        status: asset.status || (isOccupied ? 'Occupied' : 'Available'),
+        status: isOccupied ? 'Occupied' : (asset.status || 'Available'),
         parked_aircrafts: [],
         current_tenant: activeContract ? {
           nama_perusahaan: activeContract.tenants?.nama_perusahaan,
@@ -404,12 +405,23 @@ exports.getAdminDashboardStats = async (user = null) => {
 
   const overallOccupancyRate = totalAreaAll > 0 ? ((totalAreaUsed / totalAreaAll) * 100).toFixed(1) : '0.0';
 
-  // 5. MASTER TARIFFS (Tarif Perda)
-  const masterTariffs = await prisma.master_tariffs.findMany({
+  // 5. MASTER TARIFFS (Tarif Perda) - Scoped by admin division
+  const dashScope = getAdminScope(user);
+  const rawMasterTariffs = await prisma.master_tariffs.findMany({
     where: { status: 'Active' },
-    orderBy: { id: 'asc' },
-    take: 6
+    orderBy: { id: 'asc' }
   });
+  const scopedMasterTariffs = rawMasterTariffs.filter((t) => {
+    const label = `${t.kode_tarif || ''} ${t.nama_tarif || ''} ${t.kategori || ''} ${t.jenis_layanan || ''}`.toLowerCase();
+    if (dashScope === 'RUANGAN') {
+      return !label.includes('hanggar') && !label.includes('apron') && !label.includes('helikopter') && !label.includes('pesawat');
+    }
+    if (dashScope === 'HANGGAR_APRON' || dashScope === 'HANGGAR' || dashScope === 'APRON') {
+      return label.includes('hanggar') || label.includes('apron') || label.includes('pesawat') || label.includes('helikopter');
+    }
+    return true;
+  });
+  const masterTariffs = (scopedMasterTariffs.length > 0 ? scopedMasterTariffs : rawMasterTariffs).slice(0, 6);
 
   return {
     kpi: {
@@ -510,17 +522,26 @@ exports.getDinasDashboardStats = async (user = null) => {
     const invNum = (inv.invoice_number || '').toUpperCase();
     const assetJenis = (inv.contracts?.assets?.jenis_aset || '').toLowerCase();
     const assetNama = (inv.contracts?.assets?.nama_aset || '').toLowerCase();
-    const isApron = (inv.service_category || '').toUpperCase() === 'APRON' || 
+    const isDenda = (inv.service_category || '').toUpperCase() === 'DENDA' || (inv.account_code || '').includes('4.1.4.01.01') || invType.includes('denda') || invNum.includes('DND');
+    const isApron = !isDenda && ((inv.service_category || '').toUpperCase() === 'APRON' || 
                     (inv.account_code || '').includes('4.1.2.02.03') ||
                     invType.includes('apron') ||
                     invNum.includes('APRN') ||
                     invNum.includes('APN') ||
                     isApronLocation(assetJenis) ||
-                    (assetNama.includes('apron') && !assetNama.includes('hanggar'));
+                    (assetNama.includes('apron') && !assetNama.includes('hanggar')));
 
-    const isHanggar = !isApron && ((inv.service_category || '').toUpperCase() === 'HANGGAR' || (inv.account_code || '').includes('4.1.2.02.02') || invType.includes('hanggar') || invNum.includes('HGR'));
-    const isRuang = (inv.service_category || '').toUpperCase() === 'RUANGAN' || (inv.account_code || '').includes('4.1.2.02.01') || invType.includes('ruang');
-    const isDenda = (inv.service_category || '').toUpperCase() === 'DENDA' || (inv.account_code || '').includes('4.1.4.01.01') || invType.includes('denda') || invNum.includes('DND');
+    const isRuang = !isDenda && !isApron && ((inv.service_category || '').toUpperCase() === 'RUANGAN' || (inv.account_code || '').includes('4.1.2.02.01') || invType.includes('ruang'));
+    const isHanggar = !isDenda && !isApron && !isRuang && (
+      (inv.service_category || '').toUpperCase() === 'HANGGAR' ||
+      (inv.account_code || '').includes('4.1.2.02.02') ||
+      invType.includes('hanggar') ||
+      invType.includes('overstay') ||
+      invType.includes('darurat') ||
+      invNum.includes('HGR') ||
+      invNum.includes('OVS') ||
+      invNum.includes('EMG')
+    );
 
     const paidAmt = Number(inv.paid_amount || 0);
 
@@ -537,11 +558,20 @@ exports.getDinasDashboardStats = async (user = null) => {
         realisasiHanggar += amt;
       }
       realisasiDenda += penalty;
-    } else if (s === 'partially paid') {
+    } else if (s === 'partially paid' || (s === 'pending verification' && paidAmt > 0)) {
       realisasiPAD += paidAmt;
+      if (isDenda) {
+        realisasiDenda += paidAmt;
+      } else if (isApron) {
+        realisasiApron += paidAmt;
+      } else if (isRuang) {
+        realisasiRuangan += paidAmt;
+      } else if (isHanggar) {
+        realisasiHanggar += paidAmt;
+      }
       totalPiutang += Math.max(0, (amt + penalty) - paidAmt);
     } else if (['unpaid', 'overdue', 'pending verification', 'menunggu verifikasi', 'terbit'].includes(s)) {
-      totalPiutang += (amt + penalty);
+      totalPiutang += Math.max(0, (amt + penalty) - paidAmt);
       const dueDate = inv.due_date ? new Date(inv.due_date) : null;
       if (dueDate && dueDate < now) {
         overdueCount++;
@@ -574,10 +604,17 @@ exports.getDinasDashboardStats = async (user = null) => {
   const targetPAD = 15000000000; // Rp 15 Milyar Target APBD
   const achievementPercent = targetPAD > 0 ? (realisasiPAD / targetPAD) * 100 : 0;
 
-  // Applications
+  // Applications awaiting Kadis/Dinas action (exclude tenant-waiting stages)
   const pendingApplications = allApplications.filter(a => {
     const st = (a.status || '').toLowerCase();
-    return ['pending', 'submitted', 'under review'].includes(st) || st.includes('menunggu');
+    return [
+      'pending',
+      'submitted',
+      'under review',
+      'pengajuan baru',
+      'menunggu verifikasi kadis',
+      'menunggu persetujuan kadis'
+    ].includes(st);
   }).length;
 
   // Tenants

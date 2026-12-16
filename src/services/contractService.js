@@ -1,6 +1,7 @@
 const prisma = require('../config/db');
 const invoiceService = require('./invoiceService');
 const { filterContractsByScope } = require('../utils/adminScope');
+const { getNextSequenceValue, padSeq } = require('../utils/sequenceGenerator');
 
 const CONTRACT_DETAIL_INCLUDE = {
   tenants: true,
@@ -130,9 +131,9 @@ exports.extendContract = async (id, tenantId, newEndDate) => {
     throw new Error('Only Active or Expiring contracts can be extended');
   }
 
-  // Generate new application number
-  const count = await prisma.rental_applications.count();
-  const applicationNumber = `EXT-${new Date().getFullYear()}-${String(count + 1).padStart(4, '0')}`;
+  // Generate new application number atomically
+  const appSeq = await getNextSequenceValue('rental_applications');
+  const applicationNumber = `EXT-${new Date().getFullYear()}-${padSeq(appSeq, 4)}`;
 
   // Calculate new dates
   const oldEndDate = contract.end_date ? new Date(contract.end_date) : new Date();
@@ -140,8 +141,8 @@ exports.extendContract = async (id, tenantId, newEndDate) => {
   newStartDate.setDate(newStartDate.getDate() + 1);
 
   const parsedNewEndDate = new Date(newEndDate);
-  if (parsedNewEndDate <= newStartDate) {
-    throw new Error('New end date must be after the start date of the extension');
+  if (Number.isNaN(parsedNewEndDate.getTime()) || parsedNewEndDate <= newStartDate) {
+    throw new Error('New end date must be a valid date after the start date of the extension');
   }
 
   // Preserve specific needs from original application if available
@@ -506,8 +507,8 @@ exports.createEmergencyContract = async (data, officerUser) => {
   });
 
   if (!tenant) {
-    const tenantCount = await prisma.tenants.count();
-    const tenantIdStr = `TNT-EMG-${String(tenantCount + 1).padStart(3, '0')}`;
+    const tenantSeq = await getNextSequenceValue('tenants');
+    const tenantIdStr = `TNT-EMG-${padSeq(tenantSeq, 3)}`;
     tenant = await prisma.tenants.create({
       data: {
         tenant_id_str: tenantIdStr,
@@ -566,8 +567,8 @@ exports.createEmergencyContract = async (data, officerUser) => {
   const today = new Date();
   const year = today.getFullYear();
   const month = String(today.getMonth() + 1).padStart(2, '0');
-  const contractCount = await prisma.contracts.count();
-  const contractNumber = `PKS-EMG/${year}/${month}/${String(contractCount + 1).padStart(3, '0')}`;
+  const contractSeq = await getNextSequenceValue('contracts');
+  const contractNumber = `PKS-EMG/${year}/${month}/${padSeq(contractSeq, 3)}`;
 
   const defaultAdminSig = admin_signature || `Dinas Perhubungan Kab. Mimika (${officerUser?.nama_lengkap || officerUser?.username || 'Admin Bandara'})`;
 

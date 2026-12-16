@@ -12,6 +12,14 @@ const SEQUENCE_CONFIG = {
   rental_applications: {
     seqName: 'mars_rental_applications_doc_seq',
     tableName: 'rental_applications'
+  },
+  tenants: {
+    seqName: 'mars_tenants_doc_seq',
+    tableName: 'tenants'
+  },
+  flight_schedules: {
+    seqName: 'mars_flight_schedules_doc_seq',
+    tableName: 'flight_schedules'
   }
 };
 
@@ -52,7 +60,7 @@ const getNextSequenceValue = async (entityKey, txClient = null) => {
   const db = txClient || defaultPrisma;
 
   if (typeof db.$queryRawUnsafe === 'function' && typeof db.$executeRawUnsafe === 'function') {
-    await ensureSequenceInitialized(db, entityKey);
+    await ensureSequenceInitialized(defaultPrisma, entityKey);
     const rows = await db.$queryRawUnsafe(`SELECT nextval('${cfg.seqName}')::bigint AS seq`);
     const rawSeq = Array.isArray(rows) ? rows[0]?.seq : rows?.seq;
     const parsed = Number(rawSeq);

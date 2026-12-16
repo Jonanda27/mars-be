@@ -179,7 +179,9 @@ exports.getRetributionReport = async (queryParams, user = null) => {
 
   // Ambil semua invoice yang relevan:
   // 1. Yang dibayar pada periode ini (payment_date between startDate & endDate)
-  // 2. ATAU yang diterbitkan pada periode ini (created_at between startDate & endDate)
+  // 2. Yang diterbitkan pada periode ini (created_at between startDate & endDate)
+  // 3. Yang memiliki cicilan terverifikasi pada periode ini (Partially Paid)
+  // 4. Piutang aktif yang terbit s.d. endDate (belum lunas dari periode berjalan maupun sebelumnya)
   const invoices = await prisma.invoices.findMany({
     where: {
       OR: [
@@ -194,6 +196,21 @@ exports.getRetributionReport = async (queryParams, user = null) => {
             gte: startDate,
             lte: endDate
           }
+        },
+        {
+          invoice_payments: {
+            some: {
+              status: 'Verified',
+              verified_at: {
+                gte: startDate,
+                lte: endDate
+              }
+            }
+          }
+        },
+        {
+          created_at: { lte: endDate },
+          status: { in: ['Unpaid', 'Overdue', 'Partially Paid', 'Pending Verification'] }
         }
       ]
     },
@@ -204,7 +221,10 @@ exports.getRetributionReport = async (queryParams, user = null) => {
           assets: true
         }
       },
-      operational_logs: true
+      operational_logs: true,
+      invoice_payments: {
+        where: { status: 'Verified' }
+      }
     },
     orderBy: {
       created_at: 'desc'
@@ -232,9 +252,16 @@ exports.getRetributionReport = async (queryParams, user = null) => {
       }
     }
 
-    // Filter status
+    // Filter status (selaras dengan dropdown UI: ALL, PAID, UNPAID, CANCELLED)
     if (queryParams.status && queryParams.status !== 'ALL') {
-      if ((inv.status || '').toLowerCase() !== queryParams.status.toLowerCase()) {
+      const targetStatus = queryParams.status.trim().toUpperCase();
+      if (targetStatus === 'PAID') {
+        if (!isPaidStatus(inv.status)) return false;
+      } else if (targetStatus === 'UNPAID') {
+        if (!isUnpaidOrPendingStatus(inv.status)) return false;
+      } else if (targetStatus === 'CANCELLED') {
+        if (!['cancelled', 'dibatalkan'].includes((inv.status || '').trim().toLowerCase())) return false;
+      } else if ((inv.status || '').toLowerCase() !== queryParams.status.toLowerCase()) {
         return false;
       }
     }
@@ -306,6 +333,7 @@ exports.getRetributionReport = async (queryParams, user = null) => {
     const totalAmount = amount + penaltyAmount;
 
     const isPaid = isPaidStatus(inv.status);
+    const isPartiallyPaid = (inv.status || '').trim().toLowerCase() === 'partially paid';
     const isCancelled = ['cancelled', 'dibatalkan'].includes((inv.status || '').trim().toLowerCase());
     const isUnpaid = isUnpaidOrPendingStatus(inv.status);
 
@@ -313,6 +341,20 @@ exports.getRetributionReport = async (queryParams, user = null) => {
     const isPaidInPeriod = isPaid && inv.payment_date && (
       new Date(inv.payment_date) >= startDate && new Date(inv.payment_date) <= endDate
     );
+
+    // Hitung cicilan terverifikasi di periode ini (termasuk saat status sedang Pending Verification untuk cicilan berikutnya)
+    let partialPaidInPeriod = 0;
+    if (!isPaid && !isCancelled && (isPartiallyPaid || Number(inv.paid_amount || 0) > 0 || (inv.invoice_payments || []).length > 0)) {
+      const paymentsInPeriod = (inv.invoice_payments || []).filter((p) => {
+        const dt = p.verified_at || p.payment_date || p.created_at;
+        return dt && new Date(dt) >= startDate && new Date(dt) <= endDate;
+      });
+      if (paymentsInPeriod.length > 0) {
+        partialPaidInPeriod = paymentsInPeriod.reduce((sum, p) => sum + Number(p.amount || 0), 0);
+      } else if (Number(inv.paid_amount || 0) > 0 && inv.created_at && new Date(inv.created_at) >= startDate && new Date(inv.created_at) <= endDate) {
+        partialPaidInPeriod = Number(inv.paid_amount || 0);
+      }
+    }
 
     // Apakah ketetapan diterbitkan di periode laporan?
     const isCreatedInPeriod = inv.created_at && (
@@ -340,23 +382,35 @@ exports.getRetributionReport = async (queryParams, user = null) => {
         }
       }
       acc.jumlah_skrd_lunas += 1;
+    } else if (partialPaidInPeriod > 0 && acc) {
+      if (classification.account_code === '4.1.4.01.01') {
+        acc.realisasi_denda += partialPaidInPeriod;
+        acc.total_realisasi += partialPaidInPeriod;
+        grandTotalDenda += partialPaidInPeriod;
+      } else {
+        acc.realisasi_pokok += partialPaidInPeriod;
+        acc.total_realisasi += partialPaidInPeriod;
+      }
+      grandTotalRealisasi += partialPaidInPeriod;
     }
 
     if (isCreatedInPeriod) {
       if (!isCancelled) {
         if (acc) acc.total_ketetapan_terbit += totalAmount;
         grandTotalKetetapan += totalAmount;
-
-        if (isUnpaid) {
-          const unpaidNet = Math.max(0, totalAmount - Number(inv.paid_amount || 0));
-          if (acc) {
-            acc.piutang_menunggak += unpaidNet;
-            acc.jumlah_skrd_piutang += 1;
-          }
-          grandTotalPiutang += unpaidNet;
-        }
       } else {
         if (acc) acc.jumlah_skrd_batal += 1;
+      }
+    }
+
+    if (!isCancelled && isUnpaid) {
+      const unpaidNet = Math.max(0, totalAmount - Number(inv.paid_amount || 0));
+      if (unpaidNet > 0) {
+        if (acc) {
+          acc.piutang_menunggak += unpaidNet;
+          acc.jumlah_skrd_piutang += 1;
+        }
+        grandTotalPiutang += unpaidNet;
       }
     }
 

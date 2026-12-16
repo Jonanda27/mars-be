@@ -16,7 +16,7 @@ router.get('/public/check', invoiceController.checkPublicInvoice);
 router.get('/emergency-payment/:token', invoiceController.getEmergencyInvoiceByToken);
 router.post('/emergency-payment/:token/upload', upload.single('receipt'), invoiceController.uploadEmergencyPaymentReceipt);
 
-router.get('/:id', protect, invoiceController.getInvoiceById);
+router.get('/:id', protect, authorize('tenant', ...ROLE_GROUPS.FINANCIAL_REPORT_READ, 'admin'), invoiceController.getInvoiceById);
 router.post('/generate-skrd/:contractId', protect, authorize(...ROLE_GROUPS.BILLING_MANAGERS, ...ROLE_GROUPS.DISHUB_ALL_ACCESS), invoiceController.generateSkrd);
 router.post('/generate-skrd-overstay/:logId', protect, authorize(...ROLE_GROUPS.BILLING_MANAGERS, ...ROLE_GROUPS.DISHUB_ALL_ACCESS), invoiceController.generateOverstaySkrd);
 router.post('/:id/upload-receipt', protect, authorize('tenant'), invoiceController.ensureInvoiceUploadAuthorized, upload.single('receipt'), invoiceController.uploadReceipt);

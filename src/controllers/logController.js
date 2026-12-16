@@ -1,6 +1,13 @@
 // Emergency check-in (PKS Pendaratan Darurat)
 exports.emergencyCheckin = async (req, res, next) => {
   try {
+    const scope = getAdminScope(req.user);
+    if (scope === ADMIN_SCOPES.RUANGAN || scope === ADMIN_SCOPES.MINI) {
+      return res.status(403).json({
+        success: false,
+        message: 'Akses ditolak: Pencatatan pendaratan darurat hanya untuk operasional Hanggar/Apron atau Global.'
+      });
+    }
     const {
       contract_id,
       registration_number,
@@ -48,11 +55,19 @@ exports.emergencyCheckin = async (req, res, next) => {
 };
 
 const logService = require('../services/logService');
-const { filterOperationalLogsByScope } = require('../utils/adminScope');
+const tenantService = require('../services/tenantService');
+const { filterOperationalLogsByScope, getAdminScope, ADMIN_SCOPES } = require('../utils/adminScope');
 
 // Create new log entry (pesawat masuk)
 exports.createLogEntry = async (req, res, next) => {
   try {
+    const scope = getAdminScope(req.user);
+    if (scope === ADMIN_SCOPES.RUANGAN || scope === ADMIN_SCOPES.MINI) {
+      return res.status(403).json({
+        success: false,
+        message: 'Akses ditolak: Pencatatan masuk pesawat hanya untuk operasional Hanggar/Apron atau Global.'
+      });
+    }
     const { registration_number, tenant_id, asset_id, entry_time, parking_location, notes } = req.body;
     
     // Asumsikan officer_id didapat dari token login (req.user)
@@ -83,6 +98,13 @@ exports.createLogEntry = async (req, res, next) => {
 // Update log exit (pesawat keluar)
 exports.updateLogExit = async (req, res, next) => {
   try {
+    const scope = getAdminScope(req.user);
+    if (scope === ADMIN_SCOPES.RUANGAN || scope === ADMIN_SCOPES.MINI) {
+      return res.status(403).json({
+        success: false,
+        message: 'Akses ditolak: Pencatatan check-out pesawat hanya untuk operasional Hanggar/Apron atau Global.'
+      });
+    }
     const { id } = req.params;
     const { exit_time, notes } = req.body;
 
@@ -110,8 +132,12 @@ exports.getAllLogs = async (req, res, next) => {
 exports.getActiveLogs = async (req, res, next) => {
   try {
     const logs = await logService.getActiveLogs();
-    if (req.user?.role === 'tenant') {
-      const tenantId = Number.parseInt(req.user.tenant_id, 10);
+    if ((req.user?.role || '').toLowerCase() === 'tenant') {
+      let tenantId = Number.parseInt(req.user.tenant_id, 10);
+      if (!Number.isInteger(tenantId) && req.user?.id) {
+        const tenant = await tenantService.getTenantByUserId(req.user.id);
+        if (tenant?.id) tenantId = Number(tenant.id);
+      }
       const ownLogs = Number.isInteger(tenantId)
         ? logs.filter((l) => Number(l.tenant_id) === tenantId || Number(l.contracts?.tenant_id) === tenantId)
         : [];

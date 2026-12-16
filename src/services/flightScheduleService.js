@@ -1,26 +1,15 @@
 const prisma = require('../config/db');
 const emailService = require('./emailService');
 const { safeJsonParse, getWitDateParts, parseWitDateTime } = require('../utils/domainHelpers');
+const { getNextSequenceValue, padSeq } = require('../utils/sequenceGenerator');
 
-// Helper: Generate Schedule Number: SCH/YYYY/MM/XXXX (WIT)
+// Helper: Generate Schedule Number: SCH/YYYY/MM/XXXX (WIT, atomik anti-P2002)
 const generateScheduleNumber = async () => {
   const wit = getWitDateParts(new Date());
   const year = wit.year;
   const month = String(wit.month + 1).padStart(2, '0');
-  const startOfMonthUtc = new Date(Date.UTC(year, wit.month, 1, 0, 0, 0, 0) - 9 * 60 * 60 * 1000);
-  const startOfNextMonthUtc = new Date(Date.UTC(year, wit.month + 1, 1, 0, 0, 0, 0) - 9 * 60 * 60 * 1000);
-
-  const countThisMonth = await prisma.flight_schedules.count({
-    where: {
-      created_at: {
-        gte: startOfMonthUtc,
-        lt: startOfNextMonthUtc
-      }
-    }
-  });
-
-  const nextSeq = String(countThisMonth + 1).padStart(4, '0');
-  return `SCH/${year}/${month}/${nextSeq}`;
+  const seqVal = await getNextSequenceValue('flight_schedules');
+  return `SCH/${year}/${month}/${padSeq(seqVal, 4)}`;
 };
 
 /**
@@ -476,18 +465,20 @@ exports.checkInFromSchedule = async (scheduleId, officerId, payload = {}) => {
     throw new Error(`Kontrak terkait jadwal ini berstatus "${schedule.contract.status}" sehingga tidak dapat di-check in.`);
   }
 
-  // Cari application_id terkait agar sinkronisasi Opsi A saat checkout dapat berjalan
+  // Cari application_id & asset_id terkait agar sinkronisasi Opsi A saat checkout dapat berjalan
   let linkedApplicationId = null;
+  let linkedAssetId = null;
   if (schedule.contract_id) {
     const linkedApp = await prisma.rental_applications.findFirst({
       where: {
         contract_id: schedule.contract_id,
-        status: { notIn: ['Ditolak', 'Rejected', 'Batal', 'Dibatalkan', 'Cancelled'] }
+        status: { notIn: ['Ditolak', 'Rejected', 'Batal', 'Dibatalkan', 'Cancelled', 'Selesai', 'Expired'] }
       },
       orderBy: { id: 'desc' },
-      select: { id: true }
+      select: { id: true, asset_id: true }
     });
     linkedApplicationId = linkedApp?.id || null;
+    linkedAssetId = linkedApp?.asset_id || null;
   }
 
   const result = await prisma.$transaction(async (tx) => {
@@ -496,7 +487,7 @@ exports.checkInFromSchedule = async (scheduleId, officerId, payload = {}) => {
       data: {
         registration_number: schedule.registration_number,
         tenant_id: schedule.tenant_id,
-        asset_id: schedule.contract?.asset_id || null,
+        asset_id: linkedAssetId || schedule.contract?.asset_id || null,
         contract_id: schedule.contract_id,
         application_id: linkedApplicationId,
         schedule_id: schedule.id,
@@ -536,10 +527,18 @@ exports.getPublicTicket = async (paramId) => {
     where,
     include: {
       tenant: {
-        select: { nama_perusahaan: true, tenant_id_str: true, email: true, nomor_telepon: true, pic: true }
+        select: { nama_perusahaan: true, tenant_id_str: true }
       },
       aircraft: true,
-      contract: true,
+      contract: {
+        select: {
+          contract_number: true,
+          contract_type: true,
+          status: true,
+          start_date: true,
+          end_date: true
+        }
+      },
       verified_by_officer: {
         select: { username: true, role: true }
       }

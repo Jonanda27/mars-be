@@ -49,11 +49,28 @@ exports.getContractById = async (req, res, next) => {
   }
 };
 
+const ALLOWED_CONTRACT_UPDATE_FIELDS = [
+  'contract_number',
+  'deposit_jaminan',
+  'total_amount',
+  'status',
+  'fasilitas',
+  'denda',
+  'periode_pembayaran',
+  'admin_signature'
+];
+
 exports.updateContract = async (req, res, next) => {
   try {
     const allowed = await checkContractScope(req.params.id, req.user, res);
     if (!allowed) return;
-    const updatedContract = await contractService.updateContract(req.params.id, req.body);
+    const safePayload = {};
+    for (const key of ALLOWED_CONTRACT_UPDATE_FIELDS) {
+      if (req.body?.[key] !== undefined) {
+        safePayload[key] = req.body[key];
+      }
+    }
+    const updatedContract = await contractService.updateContract(req.params.id, safePayload);
     res.status(200).json({ success: true, message: 'Contract updated', data: updatedContract });
   } catch (error) {
     next(error);
