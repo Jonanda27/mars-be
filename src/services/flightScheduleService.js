@@ -1,5 +1,6 @@
 const prisma = require('../config/db');
 const emailService = require('./emailService');
+const pushNotificationService = require('./pushNotificationService');
 const { safeJsonParse, getWitDateParts, parseWitDateTime } = require('../utils/domainHelpers');
 const { getNextSequenceValue, padSeq } = require('../utils/sequenceGenerator');
 
@@ -259,6 +260,17 @@ exports.createSchedule = async (tenantId, payload, fileUrl) => {
       aircraft: true,
       contract: true,
       tenant: true
+    }
+  });
+
+  // Fire-and-forget push notification ke perangkat mobile Petugas Lapangan
+  void pushNotificationService.sendPushToRoles(['petugas', 'pengawas_rekap'], {
+    title: 'Jadwal Masuk Baru Menunggu Verifikasi',
+    body: `${regNumber} (${newSchedule.tenant?.nama_perusahaan || 'Tenant'}) mengajukan masuk ke ${newSchedule.parking_location || 'Apron / Hanggar'}.`,
+    channelId: 'mars_operasional',
+    data: {
+      screen: 'Verifikasi',
+      scheduleId: newSchedule.id
     }
   });
 

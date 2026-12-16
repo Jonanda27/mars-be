@@ -1,5 +1,6 @@
 const prisma = require('../config/db');
 const invoiceService = require('./invoiceService');
+const pushNotificationService = require('./pushNotificationService');
 const { filterContractsByScope } = require('../utils/adminScope');
 const { getNextSequenceValue, padSeq } = require('../utils/sequenceGenerator');
 
@@ -598,6 +599,17 @@ exports.createEmergencyContract = async (data, officerUser) => {
     include: {
       assets: true,
       tenants: true
+    }
+  });
+
+  // Fire-and-forget push notification ke petugas lapangan untuk PKS Darurat baru
+  void pushNotificationService.sendPushToRoles(['petugas', 'pengawas_rekap'], {
+    title: 'PKS Pendaratan Darurat Aktif',
+    body: `Kontrak ${contract.contract_number} (${cleanAirlineName}) telah disahkan Dinas dan siap Check-In.`,
+    channelId: 'mars_darurat',
+    data: {
+      screen: 'Darurat',
+      contractId: contract.id
     }
   });
 

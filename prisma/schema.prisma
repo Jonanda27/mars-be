@@ -149,6 +149,7 @@ model users {
   jabatan           String?   @db.VarChar(150)
   pangkat           String?   @db.VarChar(100)
   signature_url     String?   @db.Text
+  push_token        String?   @db.VarChar(255)
   created_at        DateTime? @default(now()) @db.Timestamp(6)
   
   airports          airports?       @relation(fields: [airport_id], references: [id], onDelete: SetNull)
