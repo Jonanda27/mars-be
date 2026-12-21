@@ -1962,19 +1962,13 @@ exports.reviewExtension = async (applicationId, reviewerUser, payload) => {
       }
     }
 
-    // Sinkronkan lokasi aktif di operational_logs jika pesawat sudah check-in dan direlokasi (misal Hanggar -> Apron)
+    let relocateLogsRegs = null;
+    let relocateLocation = null;
     if (isRelocated && allocatedAsset) {
       const regs = await extractAppRegistrations(app, spec);
       if (regs.length > 0) {
-        await prisma.operational_logs.updateMany({
-          where: {
-            exit_time: null,
-            registration_number: { in: regs }
-          },
-          data: {
-            parking_location: isApronLocation(allocatedAsset.jenis_aset) ? 'Apron' : 'Hanggar'
-          }
-        }).catch(err => console.error('Failed to sync operational_logs parking_location on extension relocation:', err));
+        relocateLogsRegs = regs;
+        relocateLocation = isApronLocation(allocatedAsset.jenis_aset) ? 'Apron' : 'Hanggar';
       }
     }
 
@@ -1985,7 +1979,7 @@ exports.reviewExtension = async (applicationId, reviewerUser, payload) => {
       specific_needs: spec
     };
 
-    // Update kontrak induk (end_date & total_amount) serta terbitkan SKRD baru untuk periode perpanjangan
+    // Terbitkan SKRD baru untuk periode perpanjangan
     const createdSkrd = await createExtensionSkrdInvoice(
       app,
       allocatedAsset,
@@ -2004,27 +1998,51 @@ exports.reviewExtension = async (applicationId, reviewerUser, payload) => {
       spec.extension_request.skrd_amount = Number(createdSkrd.amount);
     }
 
+    let contractUpdateData = null;
     if (app.contract_id && !isPayungContract(app.contracts?.contract_type)) {
-      const contractUpdate = { end_date: new Date(newEndDateStr) };
+      contractUpdateData = { end_date: new Date(newEndDateStr) };
       if (createdSkrd && app.contracts?.total_amount != null) {
-        contractUpdate.total_amount = Number(app.contracts.total_amount) + Number(createdSkrd.amount);
+        contractUpdateData.total_amount = Number(app.contracts.total_amount) + Number(createdSkrd.amount);
       }
-      await prisma.contracts.update({
-        where: { id: app.contract_id },
-        data: contractUpdate
-      }).catch(err => console.error('Failed to update contract end_date on extension:', err));
     }
 
-    // Update asset_id armada jika armada terdaftar dalam permohonan ini
     const aircraftIds = (Array.isArray(spec.aircraft_ids) && spec.aircraft_ids.length > 0)
       ? spec.aircraft_ids
       : (spec.aircraft_details || []).map(d => d.aircraft_id).filter(Boolean);
-    if (Array.isArray(aircraftIds) && aircraftIds.length > 0 && allocatedAsset) {
-      await prisma.aircrafts.updateMany({
-        where: { id: { in: aircraftIds.map(id => parseInt(id)) } },
-        data: { asset_id: allocatedAsset.id }
-      }).catch(err => console.error('Failed to update aircrafts asset_id on relocation:', err));
-    }
+    const relocateAircraftIds = (Array.isArray(aircraftIds) && aircraftIds.length > 0 && allocatedAsset)
+      ? aircraftIds.map(id => parseInt(id, 10)).filter(Number.isInteger)
+      : [];
+
+    const updatedApp = await prisma.$transaction(async (tx) => {
+      if (relocateLogsRegs && relocateLocation) {
+        await tx.operational_logs.updateMany({
+          where: {
+            exit_time: null,
+            registration_number: { in: relocateLogsRegs }
+          },
+          data: { parking_location: relocateLocation }
+        });
+      }
+      if (contractUpdateData && app.contract_id) {
+        await tx.contracts.update({
+          where: { id: app.contract_id },
+          data: contractUpdateData
+        });
+      }
+      if (relocateAircraftIds.length > 0 && allocatedAsset) {
+        await tx.aircrafts.updateMany({
+          where: { id: { in: relocateAircraftIds } },
+          data: { asset_id: allocatedAsset.id }
+        });
+      }
+      return await tx.rental_applications.update({
+        where: { id: parseInt(applicationId, 10) },
+        data: updatedData,
+        include: { tenants: true, assets: true, contracts: true }
+      });
+    });
+
+    return updatedApp;
   } else {
     // REJECT
     const historyEntry = {
@@ -2050,7 +2068,7 @@ exports.reviewExtension = async (applicationId, reviewerUser, payload) => {
   }
 
   const updatedApp = await prisma.rental_applications.update({
-    where: { id: parseInt(applicationId) },
+    where: { id: parseInt(applicationId, 10) },
     data: updatedData,
     include: { tenants: true, assets: true, contracts: true }
   });

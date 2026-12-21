@@ -2,7 +2,7 @@ const invoiceService = require('../services/invoiceService');
 const tenantService = require('../services/tenantService');
 const prisma = require('../config/db');
 const { createNotification, notifyRole, getTenantUserId } = require('./notificationController');
-const { filterInvoicesByScope } = require('../utils/adminScope');
+const { filterInvoicesByScope, filterContractsByScope, filterOperationalLogsByScope, getAdminScope, ADMIN_SCOPES } = require('../utils/adminScope');
 
 const resolveTenantId = async (user) => {
   if (user?.tenant_id) return Number.parseInt(user.tenant_id, 10);
@@ -199,6 +199,20 @@ exports.rejectPayment = async (req, res, next) => {
 exports.generateSkrd = async (req, res, next) => {
   try {
     const contractId = req.params.contractId;
+    const scope = getAdminScope(req.user);
+    if (scope === ADMIN_SCOPES.MINI) {
+      return res.status(403).json({ success: false, message: 'Akses ditolak: Anda tidak memiliki izin menerbitkan SKRD.' });
+    }
+    const contract = await prisma.contracts.findUnique({
+      where: { id: Number.parseInt(contractId, 10) },
+      include: { assets: true, rental_applications: true }
+    });
+    if (!contract) {
+      return res.status(404).json({ success: false, message: 'Kontrak tidak ditemukan.' });
+    }
+    if (filterContractsByScope([contract], req.user).length === 0) {
+      return res.status(403).json({ success: false, message: 'Akses ditolak: Kontrak ini berada di luar cakupan wilayah/kategori Anda.' });
+    }
     const invoice = await invoiceService.generateInvoice(contractId);
     await notifyNewSkrd(invoice).catch((err) => console.error('notifyNewSkrd error:', err));
     res.status(201).json({ success: true, data: invoice, message: 'SKRD berhasil diterbitkan' });
@@ -210,6 +224,19 @@ exports.generateSkrd = async (req, res, next) => {
 exports.generateOverstaySkrd = async (req, res, next) => {
   try {
     const logId = req.params.logId;
+    const scope = getAdminScope(req.user);
+    if (scope === ADMIN_SCOPES.MINI) {
+      return res.status(403).json({ success: false, message: 'Akses ditolak: Anda tidak memiliki izin menerbitkan SKRD Overstay.' });
+    }
+    const log = await prisma.operational_logs.findUnique({
+      where: { id: Number.parseInt(logId, 10) }
+    });
+    if (!log) {
+      return res.status(404).json({ success: false, message: 'Log operasional tidak ditemukan.' });
+    }
+    if (filterOperationalLogsByScope([log], req.user).length === 0) {
+      return res.status(403).json({ success: false, message: 'Akses ditolak: Log ini berada di luar cakupan kategori Anda.' });
+    }
     const invoice = await invoiceService.generateOverstaySkrd(logId);
     await notifyNewSkrd(invoice).catch((err) => console.error('notifyNewSkrd error:', err));
     res.status(201).json({ success: true, data: invoice, message: 'SKRD Overstay berhasil diterbitkan' });
@@ -220,8 +247,13 @@ exports.generateOverstaySkrd = async (req, res, next) => {
 
 exports.getUnbilledHanggarLogs = async (req, res, next) => {
   try {
+    const scope = getAdminScope(req.user);
+    if (scope === ADMIN_SCOPES.RUANGAN || scope === ADMIN_SCOPES.MINI) {
+      return res.json({ success: true, data: [] });
+    }
     const logs = await invoiceService.getUnbilledHanggarLogs(req.query);
-    res.json({ success: true, data: logs });
+    const scopedLogs = filterOperationalLogsByScope(logs, req.user);
+    res.json({ success: true, data: scopedLogs });
   } catch (error) {
     next(error);
   }
@@ -233,6 +265,19 @@ exports.generateHanggarCheckoutInvoice = async (req, res, next) => {
     if (!log_id) {
       return res.status(400).json({ success: false, message: 'log_id wajib disertakan' });
     }
+    const scope = getAdminScope(req.user);
+    if (scope === ADMIN_SCOPES.MINI) {
+      return res.status(403).json({ success: false, message: 'Akses ditolak: Anda tidak memiliki izin menerbitkan SKRD Hanggar.' });
+    }
+    const log = await prisma.operational_logs.findUnique({
+      where: { id: Number.parseInt(log_id, 10) }
+    });
+    if (!log) {
+      return res.status(404).json({ success: false, message: 'Log operasional tidak ditemukan.' });
+    }
+    if (filterOperationalLogsByScope([log], req.user).length === 0) {
+      return res.status(403).json({ success: false, message: 'Akses ditolak: Log Hanggar/Apron berada di luar cakupan kategori Anda.' });
+    }
     const invoice = await invoiceService.generateHanggarCheckoutInvoice(log_id, custom_rate);
     await notifyNewSkrd(invoice).catch((err) => console.error('notifyNewSkrd error:', err));
     res.status(201).json({ success: true, data: invoice, message: 'SKRD Sewa Hanggar (Check-Out) berhasil diterbitkan' });
@@ -243,6 +288,10 @@ exports.generateHanggarCheckoutInvoice = async (req, res, next) => {
 
 exports.generateHanggarPeriodicInvoice = async (req, res, next) => {
   try {
+    const scope = getAdminScope(req.user);
+    if (scope === ADMIN_SCOPES.RUANGAN || scope === ADMIN_SCOPES.MINI) {
+      return res.status(403).json({ success: false, message: 'Akses ditolak: Penerbitan SKRD Hanggar hanya untuk admin Hanggar/Apron atau Global.' });
+    }
     const invoice = await invoiceService.generateHanggarPeriodicInvoice(req.body);
     await notifyNewSkrd(invoice).catch((err) => console.error('notifyNewSkrd error:', err));
     res.status(201).json({ success: true, data: invoice, message: 'SKRD Sewa Hanggar Rekapitulasi berhasil diterbitkan' });

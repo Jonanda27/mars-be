@@ -1,4 +1,5 @@
 const authService = require('../services/authService');
+const pushNotificationService = require('../services/pushNotificationService');
 const joi = require('joi');
 
 exports.requestOtp = async (req, res, next) => {
@@ -188,6 +189,44 @@ exports.changePassword = async (req, res, next) => {
     res.status(200).json({
       success: true,
       message: 'Password berhasil diperbarui. Gunakan password baru pada login berikutnya.'
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+exports.updatePushToken = async (req, res, next) => {
+  try {
+    const schema = joi.object({
+      push_token: joi.string().trim().max(255).required().messages({
+        'string.empty': 'push_token wajib diisi',
+        'any.required': 'push_token wajib diisi'
+      })
+    });
+
+    const { error, value } = schema.validate(req.body);
+    if (error) {
+      const err = new Error(error.details[0].message);
+      err.statusCode = 400;
+      throw err;
+    }
+
+    await pushNotificationService.registerPushToken(req.user.id, value.push_token);
+    res.status(200).json({
+      success: true,
+      message: 'Push token perangkat berhasil didaftarkan.'
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+exports.removePushToken = async (req, res, next) => {
+  try {
+    await pushNotificationService.clearPushToken(req.user.id);
+    res.status(200).json({
+      success: true,
+      message: 'Push token perangkat berhasil dihapus.'
     });
   } catch (error) {
     next(error);

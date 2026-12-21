@@ -182,14 +182,24 @@ exports.updateUser = async (req, res, next) => {
     // Airport assignment handling
     if (airport_type !== undefined || airport_id !== undefined || role !== undefined) {
       const effectiveRole = (role || existingUser.role || '').toLowerCase();
-      const isMainRole = effectiveRole === 'admin' || effectiveRole === 'petugas' || effectiveRole === 'petugas lapangan';
+      const isMainRole = [
+        'admin',
+        'admin_hanggar_apron',
+        'admin_ruangan',
+        'petugas',
+        'petugas lapangan',
+        'pengawas_rekap'
+      ].includes(effectiveRole);
 
-      if (airport_type === 'main' || (isMainRole && airport_type !== 'none')) {
-        const targetMainId = airport_id || (airport_type === 'main' ? 1 : existingUser.airport_id);
-        const parsedMain = targetMainId ? Number.parseInt(targetMainId, 10) : 1;
-        updateData.airport_id = Number.isNaN(parsedMain) ? 1 : parsedMain;
-      } else if (airport_type === 'none' || (!airport_id && !isMainRole)) {
+      if (airport_type === 'none') {
         updateData.airport_id = null;
+      } else if (airport_id !== undefined && airport_id !== null && airport_id !== '') {
+        const parsedId = Number.parseInt(airport_id, 10);
+        if (!Number.isNaN(parsedId) && parsedId > 0) {
+          updateData.airport_id = parsedId;
+        }
+      } else if (airport_type === 'main' || (isMainRole && !existingUser.airport_id)) {
+        updateData.airport_id = existingUser.airport_id || 1;
       }
     }
 

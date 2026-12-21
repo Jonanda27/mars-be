@@ -4,7 +4,7 @@ const emailService = require('./emailService');
 const aiVisionService = require('./aiVisionService');
 const { filterInvoicesByScope } = require('../utils/adminScope');
 const { getNextSequenceValue, padSeq } = require('../utils/sequenceGenerator');
-const { getWitDateParts, OFFICIAL_BANK_ACCOUNT } = require('../utils/domainHelpers');
+const { getWitDateParts, OFFICIAL_BANK_ACCOUNT, isPayungContract } = require('../utils/domainHelpers');
 
 const safeJsonParse = (raw, fallback = []) => {
   if (typeof raw !== 'string') return raw ?? fallback;
@@ -221,10 +221,11 @@ const createMonthlyInvoices = async (contract, year, month, today = new Date()) 
   let calculatedAmount = Number(contract.total_amount) || 0;
   const start = new Date(contract.start_date);
   const end = new Date(contract.end_date);
-  let months = (end.getFullYear() - start.getFullYear()) * 12;
-  months -= start.getMonth();
-  months += end.getMonth();
-  if (months <= 0) months = 1; 
+  let months = (end.getFullYear() - start.getFullYear()) * 12 + (end.getMonth() - start.getMonth());
+  if (end.getDate() > start.getDate()) {
+    months += 1;
+  }
+  months = Math.max(1, months);
   calculatedAmount /= months;
 
   const invoicesToCreate = [];
@@ -233,9 +234,11 @@ const createMonthlyInvoices = async (contract, year, month, today = new Date()) 
     : 'Sewa Hanggar';
 
   for (let i = 0; i < months; i++) {
-    // Calculate due date for the i-th month
-    const dueDate = new Date(start);
-    dueDate.setMonth(dueDate.getMonth() + i);
+    // Calculate due date for the i-th month without day-31 month overflow
+    const targetYear = start.getFullYear();
+    const targetMonth = start.getMonth() + i;
+    const daysInTargetMonth = new Date(targetYear, targetMonth + 1, 0).getDate();
+    const dueDate = new Date(targetYear, targetMonth, Math.min(start.getDate(), daysInTargetMonth));
     dueDate.setDate(dueDate.getDate() + 14); // 14 days after start of that month
 
     // Invoice number (atomik per invoice)
@@ -760,7 +763,11 @@ exports.generateOverstaySkrd = async (logId) => {
   const log = await prisma.operational_logs.findUnique({
     where: { id: Number.parseInt(logId, 10) },
     include: {
-      contracts: true,
+      contracts: {
+        include: {
+          assets: { include: { master_tariffs: true } }
+        }
+      },
       tenants: true
     }
   });
@@ -774,19 +781,42 @@ exports.generateOverstaySkrd = async (logId) => {
   }
 
   const contract = log.contracts;
-  
-  // Calculate amount based on daily rate = tarif_satuan / 30 roughly, 
-  // or use tarif_satuan directly if it's daily.
-  let dailyRate = 0;
-  if (contract.periode_pembayaran === 'Bulanan') {
-    dailyRate = Number(contract.tarif_satuan) / 30;
-  } else if (contract.periode_pembayaran === 'Tahunan') {
-    dailyRate = Number(contract.tarif_satuan) / 365;
+  let overstayAmount = 0;
+
+  if (contract && !isPayungContract(contract.contract_type) && Number(contract.tarif_satuan || 0) > 0) {
+    let dailyRate = 0;
+    if (contract.periode_pembayaran === 'Bulanan') {
+      dailyRate = Number(contract.tarif_satuan) / 30;
+    } else if (contract.periode_pembayaran === 'Tahunan') {
+      dailyRate = Number(contract.tarif_satuan) / 365;
+    } else {
+      dailyRate = Number(contract.tarif_satuan);
+    }
+    overstayAmount = dailyRate * log.overstay_days * Number(contract.luas || 1);
   } else {
-    dailyRate = Number(contract.tarif_satuan); // Default assume daily or fixed
+    let aircraftRate = 0;
+    if (log.registration_number) {
+      const aircraft = await prisma.aircrafts.findUnique({
+        where: { registration_number: log.registration_number },
+        include: { aircraft_types: { include: { master_tariffs: true } } }
+      });
+      aircraftRate = Number(aircraft?.aircraft_types?.master_tariffs?.tarif || 0);
+    }
+    let logAssetRate = 0;
+    if (!aircraftRate && log.asset_id) {
+      const logAsset = await prisma.assets.findUnique({
+        where: { id: Number(log.asset_id) },
+        include: { master_tariffs: true }
+      });
+      logAssetRate = Number(logAsset?.master_tariffs?.tarif || 0);
+    }
+    const fallbackRate = aircraftRate || Number(contract?.assets?.master_tariffs?.tarif || 0) || logAssetRate;
+    overstayAmount = fallbackRate * Number(log.overstay_days || 0);
   }
 
-  const overstayAmount = dailyRate * log.overstay_days * Number(contract.luas || 1);
+  if (overstayAmount <= 0) {
+    throw new Error('Tarif overstay untuk log/kontrak ini belum tersedia atau bernilai 0');
+  }
 
   const today = new Date();
   const dueDate = new Date();
@@ -797,9 +827,10 @@ exports.generateOverstaySkrd = async (logId) => {
     numberPrefix: 'SKRD-OVS',
     numberDate: today,
     invoiceData: {
-      contract_id: contract.id,
+      contract_id: contract?.id || null,
       tenant_id: log.tenant_id,
       amount: overstayAmount,
+      invoice_type: 'SKRD Overstay',
       due_date: dueDate,
       status: 'Unpaid'
     }
@@ -820,12 +851,12 @@ const calculateHanggarLogDetails = async (log) => {
 
   const verifiedNights = overnightItems.length;
 
-  // Hitung durasi inap real berdasarkan selisih tanggal kalender (masuk vs keluar / saat ini)
-  const entryDate = new Date(log.entry_time);
-  const exitDate = log.exit_time ? new Date(log.exit_time) : new Date();
+  // Hitung durasi inap real berdasarkan selisih tanggal kalender WIT (Asia/Jayapura)
+  const entryWit = getWitDateParts(new Date(log.entry_time));
+  const exitWit = getWitDateParts(log.exit_time ? new Date(log.exit_time) : new Date());
 
-  const entryMidnight = new Date(entryDate.getFullYear(), entryDate.getMonth(), entryDate.getDate()).getTime();
-  const exitMidnight = new Date(exitDate.getFullYear(), exitDate.getMonth(), exitDate.getDate()).getTime();
+  const entryMidnight = Date.UTC(entryWit.year, entryWit.month, entryWit.day);
+  const exitMidnight = Date.UTC(exitWit.year, exitWit.month, exitWit.day);
   const calendarDays = Math.max(0, Math.round((exitMidnight - entryMidnight) / (1000 * 60 * 60 * 24)));
 
   // Setiap pesawat yang sudah check-in (termasuk checkout < 1 jam di hari yang sama) dihitung minimal 1 malam.
@@ -1078,7 +1109,17 @@ exports.generateHanggarPeriodicInvoice = async (payload) => {
 
   for (const log of logs) {
     const calc = await calculateHanggarLogDetails(log);
-    const effectiveRate = custom_rates[log.id] ? Number(custom_rates[log.id]) : calc.rate_per_night;
+    const hasCustomRate = custom_rates[log.id] !== undefined && custom_rates[log.id] !== null && custom_rates[log.id] !== '';
+    let effectiveRate = calc.rate_per_night;
+    if (hasCustomRate) {
+      const parsedRate = Number(custom_rates[log.id]);
+      if (!Number.isFinite(parsedRate) || parsedRate <= 0) {
+        const err = new Error(`Tarif kustom untuk log ${log.registration_number || log.id} harus berupa angka lebih dari 0`);
+        err.statusCode = 400;
+        throw err;
+      }
+      effectiveRate = parsedRate;
+    }
     const subtotal = calc.total_nights * effectiveRate;
     grandTotal += subtotal;
 
@@ -1185,7 +1226,12 @@ exports.generatePenaltyInvoice = async (principalInvoiceId, dinasUserId, payload
     err.statusCode = 400;
     throw err;
   }
-  const principalAmount = Number(principalInvoice.amount);
+  const principalAmount = Math.max(0, Number(principalInvoice.amount || 0) - Number(principalInvoice.paid_amount || 0));
+  if (principalAmount <= 0) {
+    const err = new Error('Pokok tagihan sudah terbayar penuh, tidak dapat dikenakan SKRD Denda');
+    err.statusCode = 400;
+    throw err;
+  }
   
   // Custom penalty amount or auto 1% per month
   const calculatedPenalty = Math.round(principalAmount * (ratePct / 100) * monthsOverdue);
@@ -1762,15 +1808,20 @@ exports.scanReceipt = async (id) => {
 
   const latestPayment = invoice.invoice_payments?.[0];
   if (latestPayment) {
+    const maxPlausibleAmount = (Number(invoice.amount || 0) + Number(invoice.penalty_amount || 0)) * 2;
+    const detectedAmount = Number(ocrData?.amount_detected);
+    const isValidDetected =
+      Number.isFinite(detectedAmount) &&
+      detectedAmount > 0 &&
+      (maxPlausibleAmount <= 0 || detectedAmount <= maxPlausibleAmount);
+
     await prisma.invoice_payments.update({
       where: { id: latestPayment.id },
       data: {
         ocr_status: ocrStatus,
         ocr_data: ocrData,
         notes: ocrData?.notes ? ocrData.notes : latestPayment.notes,
-        amount: (ocrData?.amount_detected && Number(ocrData.amount_detected) > 0)
-          ? Number(ocrData.amount_detected)
-          : latestPayment.amount
+        amount: isValidDetected ? detectedAmount : latestPayment.amount
       }
     });
   }

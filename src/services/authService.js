@@ -41,7 +41,13 @@ exports.registerTenant = async (data) => {
     error.statusCode = 400;
     throw error;
   }
-  if (otpRecord.otp_code !== otp_code) {
+  const expectedBuf = Buffer.from(String(otpRecord.otp_code || ''), 'utf8');
+  const providedBuf = Buffer.from(String(otp_code || ''), 'utf8');
+  const isOtpMatch =
+    expectedBuf.length > 0 &&
+    expectedBuf.length === providedBuf.length &&
+    crypto.timingSafeEqual(expectedBuf, providedBuf);
+  if (!isOtpMatch) {
     const error = new Error('Kode OTP salah');
     error.statusCode = 400;
     throw error;

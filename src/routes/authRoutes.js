@@ -46,6 +46,8 @@ router.post('/logout', authController.logout);
 router.get('/me', authMiddleware, authController.getMe);
 router.put('/profile', authMiddleware, authController.updateProfile);
 router.put('/change-password', authMiddleware, authController.changePassword);
+router.put('/push-token', authMiddleware, authController.updatePushToken);
+router.delete('/push-token', authMiddleware, authController.removePushToken);
 router.get('/officials', authMiddleware, authController.getOfficials);
 
 module.exports = router;

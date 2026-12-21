@@ -323,10 +323,8 @@ exports.deleteAircraft = async (id, tenantId) => {
     prisma.operational_logs.findFirst({
       where: {
         exit_time: null,
-        OR: [
-          { aircraft_id: aircraftId },
-          { registration_number: { equals: aircraft.registration_number, mode: 'insensitive' } }
-        ]
+        tenant_id: tenantId,
+        registration_number: { equals: aircraft.registration_number, mode: 'insensitive' }
       }
     }),
     prisma.flight_schedules.findFirst({

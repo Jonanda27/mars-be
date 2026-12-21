@@ -1,6 +1,7 @@
 const rentalService = require('../services/rentalService');
 const { notifyRole, createNotification, getTenantUserId } = require('./notificationController');
 const { ROLE_GROUPS } = require('../utils/roleMatrix');
+const { normalizeRole } = require('../middlewares/authMiddleware');
 const prisma = require('../config/db');
 const { filterApplicationsByScope, getAdminScope, classifyApplication } = require('../utils/adminScope');
 
@@ -219,7 +220,7 @@ exports.getTenantApplications = async (req, res, next) => {
 
 exports.getAllApplications = async (req, res, next) => {
   try {
-    const userRole = (req.user?.role || '').toLowerCase();
+    const userRole = normalizeRole(req.user?.role);
     const isGlobal = ROLE_GROUPS.DISHUB_ALL_ACCESS.includes(userRole);
     const airportId = isGlobal ? null : (req.user?.airport_id || 1);
 
@@ -238,7 +239,7 @@ exports.getApplicationById = async (req, res, next) => {
       return res.status(404).json({ success: false, message: 'Permohonan tidak ditemukan' });
     }
 
-    const userRole = (req.user?.role || '').toLowerCase();
+    const userRole = normalizeRole(req.user?.role);
     if (userRole === 'tenant') {
       if (Number(app.tenant_id) !== Number(req.user?.tenant_id)) {
         return res.status(403).json({
@@ -262,6 +263,12 @@ exports.getApplicationById = async (req, res, next) => {
       // Scope check untuk admin_hanggar_apron, admin_ruangan
       const scope = getAdminScope(req.user);
       const appScope = classifyApplication(app);
+      if (scope === 'MINI' && appScope !== 'MINI') {
+        return res.status(403).json({
+          success: false,
+          message: `Anda tidak memiliki hak akses untuk permohonan layanan ${appScope}.`
+        });
+      }
       if (scope === 'HANGGAR_APRON' && appScope !== 'HANGGAR' && appScope !== 'APRON') {
           return res.status(403).json({
             success: false,
@@ -296,7 +303,7 @@ exports.updateApplicationStatus = async (req, res, next) => {
     if (typeof spec === 'string') {
       try { spec = JSON.parse(spec); } catch (e) { spec = {}; }
     }
-    const userRole = (req.user?.role || '').toLowerCase();
+    const userRole = normalizeRole(req.user?.role);
     const isGlobal = ROLE_GROUPS.DISHUB_ALL_ACCESS.includes(userRole);
     if (!isGlobal) {
       const userAirportId = req.user?.airport_id || 1;
@@ -309,6 +316,12 @@ exports.updateApplicationStatus = async (req, res, next) => {
 
       const scope = getAdminScope(req.user);
       const appScope = classifyApplication(existingApp);
+      if (scope === 'MINI' && appScope !== 'MINI') {
+        return res.status(403).json({
+          success: false,
+          message: `Anda tidak memiliki hak akses untuk memvalidasi permohonan layanan ${appScope}.`
+        });
+      }
       if (scope === 'HANGGAR_APRON' && appScope !== 'HANGGAR' && appScope !== 'APRON') {
         return res.status(403).json({
           success: false,
@@ -474,6 +487,8 @@ exports.uploadOfficialLetter = async (req, res, next) => {
 exports.requestExtension = async (req, res, next) => {
   try {
     const { id } = req.params;
+    const allowedApp = await checkRentalAccess(id, req.user, res);
+    if (!allowedApp) return;
     const tenantId = req.user?.tenant_id || null;
     const updatedApp = await rentalService.requestExtension(id, tenantId, req.body);
 

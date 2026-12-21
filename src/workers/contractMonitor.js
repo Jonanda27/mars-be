@@ -170,13 +170,16 @@ const processInvoiceWarning = async (invoice, overdueDays) => {
       });
     }
 
-    // Pastikan sanksi denda dan status tercatat di invoice (Pertahankan Partially Paid jika ada pembayaran)
+    // Pastikan sanksi denda dan status tercatat di invoice (Pertahankan Partially Paid jika ada pembayaran, jangan nol-kan denda bila pokok lunas tapi denda belum lunas)
     const targetStatus = invoice.status === 'Partially Paid' ? 'Partially Paid' : 'Overdue';
+    const nextPenalty = remainingPrincipal > 0
+      ? Math.max(Number(invoice.penalty_amount || 0), calculatedPenalty)
+      : Number(invoice.penalty_amount || 0);
 
     await prisma.invoices.update({
       where: { id: invoice.id },
       data: {
-        penalty_amount: calculatedPenalty,
+        penalty_amount: nextPenalty,
         status: targetStatus
       }
     });
